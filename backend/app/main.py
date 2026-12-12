@@ -18,12 +18,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api.dependencies import AppRuntime
 from app.api.routes import api_router
+from app.context import AppRuntime
 from app.core.config import APP_NAME, AppSettings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger
+from app.core.security import new_launch_token
 from app.middleware import LocalOnlyMiddleware
+from app.projects.manager import ProjectManager
 
 logger = get_logger("app")
 
@@ -48,17 +50,25 @@ def _pin_settings(settings: AppSettings) -> AppSettings:
 @asynccontextmanager
 async def _application_lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: AppSettings = app.state.settings
+    runtime: AppRuntime = app.state.runtime
     logger.info(
         "%s %s starting (environment=%s, bind=%s)",
         APP_NAME,
         __version__,
         settings.environment,
-        f"{settings.host}:{settings.port}",
+        app.state.endpoint,
     )
+    project = runtime.current_project
+    if project is not None:
+        logger.info("Active novel: %s (%s)", project.marker.name, project.layout.root)
     try:
         yield
     finally:
-        logger.info("%s stopped.", APP_NAME)
+        # Releasing the lock on shutdown is what lets the novel be reopened
+        # (and restores it) the next time Novellire starts.
+        if runtime.project_manager is not None:
+            runtime.project_manager.close()
+        logger.info("%s stopped. Your novels are safe.", APP_NAME)
 
 
 def _add_cors(app: FastAPI, settings: AppSettings) -> None:
@@ -124,8 +134,20 @@ def _mount_frontend(app: FastAPI, settings: AppSettings) -> None:
     logger.info("Serving built frontend from %s", frontend_dir)
 
 
-def create_app(settings: AppSettings | None = None) -> FastAPI:
-    """Build a fully configured FastAPI application."""
+def create_app(
+    settings: AppSettings | None = None,
+    *,
+    runtime: AppRuntime | None = None,
+    launch_token: str | None = None,
+    serve_frontend: bool = True,
+) -> FastAPI:
+    """Build a fully configured FastAPI application.
+
+    *runtime* carries the open novel and the stoppable server; it is created
+    on demand for simple uses (tests, tooling). *launch_token* enables the
+    extra protection for endpoints that can browse folders or stop the
+    server.
+    """
 
     resolved = _pin_settings(settings if settings is not None else get_settings())
 
@@ -139,15 +161,30 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         openapi_url="/api/openapi.json",
     )
 
+    if runtime is None:
+        runtime = AppRuntime(booted_at=time.monotonic())
+    if runtime.project_manager is None:
+        # Any instance that can open novels needs a manager; the launcher passes
+        # its own so the port and launch token match the real server.
+        runtime.attach_project_manager(
+            ProjectManager(port=resolved.port, token=new_launch_token(), host=resolved.host)
+        )
+
+    # The launcher chooses the real port; settings keep the configured one.
+    manager = runtime.project_manager
+    configured = f"{resolved.host}:{resolved.port}"
+    actual_endpoint = f"{resolved.host}:{manager.port}" if manager is not None else configured
+
     app.state.settings = resolved
-    app.state.runtime = AppRuntime(booted_at=time.monotonic())
+    app.state.runtime = runtime
+    app.state.endpoint = actual_endpoint
 
     register_exception_handlers(app)
     # Starlette runs the middleware added *last* first, so the local-only
     # guard is added after CORS to reject foreign origins before CORS
     # short-circuits preflight requests.
     _add_cors(app, resolved)
-    app.add_middleware(LocalOnlyMiddleware)
+    app.add_middleware(LocalOnlyMiddleware, token=launch_token)
 
     app.include_router(api_router, prefix="/api")
 
@@ -155,6 +192,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     # settings this application was created with.
     app.dependency_overrides[get_settings] = _pinned_settings_provider
 
-    _mount_frontend(app, resolved)
+    if serve_frontend:
+        _mount_frontend(app, resolved)
 
     return app

@@ -48,3 +48,110 @@ class ApiInfo(BaseModel):
         default_factory=dict,
         description="Per-feature availability, so the UI never pretends a feature exists.",
     )
+
+
+# -- projects ---------------------------------------------------------------
+
+
+class ProjectSummary(BaseModel):
+    """A novel as displayed by the interface."""
+
+    id: str = Field(description="Stable identity that survives folder moves.")
+    name: str
+    folder: str = Field(description="Folder name only - never an absolute user path.")
+    created_at: datetime
+    last_opened_at: datetime | None = None
+    last_modified_at: datetime | None = None
+    format_version: int
+    opened_at: datetime | None = Field(
+        default=None, description="When this Novellire instance opened the project."
+    )
+
+
+class ProjectSettingsSummary(BaseModel):
+    """Project-level settings (``.novellire/settings.json``)."""
+
+    settings_version: int
+    editor_notes: str | None = None
+
+
+class ProjectLayoutSummary(BaseModel):
+    """The novel folder layout, as relative paths (never absolute)."""
+
+    internal: str
+    database: str
+    settings: str
+    documents: list[str] = Field(
+        default_factory=list, description="Author-facing folders inside the novel folder."
+    )
+
+
+class ProjectResponse(BaseModel):
+    """Response of ``GET /api/project`` - the full project context."""
+
+    project: ProjectSummary
+    layout: ProjectLayoutSummary
+    settings: ProjectSettingsSummary
+
+
+class ProjectFolderInspection(BaseModel):
+    """Response of ``GET /api/project/inspect`` - what Novellire sees in a folder."""
+
+    path: str = Field(description="Absolute path, shown only to the person at this computer.")
+    folder: str
+    exists: bool
+    is_empty: bool
+    is_project: bool
+    name: str | None = None
+    problem: str | None = Field(
+        default=None, description="Plain-language reason the folder cannot be opened."
+    )
+    locked: bool = Field(default=False, description="Another Novellire instance owns it.")
+    locked_by: str | None = Field(default=None, description="URL of the owning instance.")
+
+
+class OpenProjectRequest(BaseModel):
+    """Body of ``POST /api/project/open``."""
+
+    folder: str | None = Field(
+        default=None, description="Folder to open. Omit to open the launch folder again."
+    )
+
+
+class InitialiseProjectRequest(BaseModel):
+    """Body of ``POST /api/project/initialise``."""
+
+    folder: str | None = Field(default=None, description="Folder to initialise.")
+    name: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Novel title. Defaults to the folder name when omitted.",
+    )
+
+
+class UpdateProjectSettingsRequest(BaseModel):
+    """Body of ``PUT /api/project/settings``."""
+
+    editor_notes: str | None = Field(default=None, max_length=4000)
+
+
+class ShutdownResponse(BaseModel):
+    """Response of ``POST /api/system/shutdown``."""
+
+    stopping: bool = True
+
+
+class ApplicationSystemStatus(BaseModel):
+    """Response of ``GET /api/system/status`` - what this server is doing."""
+
+    app_version: str
+    api_version: str
+    environment: str
+    host: str = Field(description="Bind address as configured.")
+    port: int
+    launch_folder: str | None = Field(
+        default=None, description="Folder Novellire was started from, when known."
+    )
+    project_open: bool = False
+    project_name: str | None = None
+    project_id: str | None = None

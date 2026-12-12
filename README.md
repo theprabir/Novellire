@@ -5,11 +5,10 @@ into a complete publishing house: a conversational writing team of AI agents tha
 develop, outline, write, review and export a full novel — while *you* remain the creative director and
 approve every important decision.
 
-> **Status: Phase 1 of 13 complete — Foundation. Current version `0.1.0`.**
-> The project is being built phase by phase. What works today is the application skeleton: the local
-> backend, the web interface, configuration, logging, automated tests and a live connection between
-> the two. Novel workspaces, conversations and AI features are **not available yet** and the
-> interface says so explicitly — nothing is simulated.
+> **Status: Phase 2 of 13 complete — Folder workspaces. Current version `0.2.0`.**
+> The `novellire` command now runs from a novel folder, detects/creates/opens the project, starts
+> the backend and opens the interface. The folder is the workspace — everything lives there.
+> Conversations and AI features are **not available yet** and the interface says so explicitly.
 
 ---
 
@@ -36,7 +35,7 @@ Novellire is designed around three ideas:
 | Light / dark / system appearance, reduced motion, keyboard-accessible controls | ✅ Phase 1 |
 | Configuration, structured logging, user-facing error messages | ✅ Phase 1 |
 | Automated backend + frontend tests | ✅ Phase 1 |
-| Folder-based `novellire` command and project workspaces | ⏳ Phase 2 |
+| Folder-based `novellire` command and project workspaces | ✅ Phase 2 |
 | Project persistence (SQLite), backups, import/export | ⏳ Phase 3 |
 | ChatGPT-style conversations | ⏳ Phase 4 |
 | AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
@@ -73,7 +72,18 @@ npm install
 
 ## Running Novellire
 
-Two terminals, both in the repository:
+### From a novel folder (recommended)
+
+```powershell
+# In your novel's folder
+cd D:\MyNovels\TheSilentWitness
+novellire
+```
+
+This detects the project, starts the local backend, and opens the interface in your browser.
+`novellire --new --name "The Silent Witness"` creates the project first.
+
+### Development mode (two terminals, from the repository)
 
 ```powershell
 # Terminal 1 — backend (http://127.0.0.1:8000)
@@ -109,8 +119,8 @@ proxy `/api` requests.
 
 ## Project folders
 
-A Novellire novel is an ordinary folder. In later phases the launcher `novellire` will treat the
-folder you run it from as the active novel and store everything inside it:
+A Novellire novel is an ordinary folder. The `novellire` command treats the folder you run it
+from as the active novel and stores everything inside it:
 
 ```text
 TheSilentWitness/

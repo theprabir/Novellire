@@ -51,15 +51,28 @@ def _ensure_root_handler(level: str) -> None:
 
 
 def _attach_file_handler(log_dir: Path) -> None:
+    """Attach the rotating file handler, moving it if the log directory changed.
+
+    Only one process owns the file handler, so a second ``configure_logging``
+    call (a test suite, an embedded launcher, a future settings change) must
+    point that handler at the requested directory instead of keeping the first.
+    """
+
     root = logging.getLogger()
-    for existing in root.handlers:
-        if getattr(existing, "name", None) == _FILE_HANDLER_NAME:
+    target = log_dir / f"{APP_SLUG}.log"
+
+    for existing in list(root.handlers):
+        if getattr(existing, "name", None) != _FILE_HANDLER_NAME:
+            continue
+        if getattr(existing, "baseFilename", None) == str(target.resolve()):
             return
+        root.removeHandler(existing)
+        existing.close()
 
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = logging.handlers.RotatingFileHandler(
-            log_dir / f"{APP_SLUG}.log",
+            target,
             maxBytes=2 * 1024 * 1024,
             backupCount=3,
             encoding="utf-8",

@@ -28,6 +28,14 @@ dev = [
     "mypy==2.4.1",
 ]
 
+[project.scripts]
+novellire = "app.cli.commands:run"
+
+# Capitalised shims: Windows resolves commands case-insensitively, other
+# platforms get an equivalent command instead of "command not found".
+Novellire = "app.cli.compat:_run"
+NOVELLIRE = "app.cli.compat:_run"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app*"]

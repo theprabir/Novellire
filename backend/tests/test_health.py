@@ -60,7 +60,10 @@ def test_info_reports_implementation_status_honestly(client: TestClient) -> None
     payload = client.get("/api/info").json()
     assert payload["name"] == "Novellire"
     assert payload["implementation_status"]["health"] == "available"
-    assert payload["implementation_status"]["projects"] == "under_development"
+    assert payload["implementation_status"]["projects"] == "available"
+    # Delivered by later phases and therefore still marked as unavailable.
+    assert payload["implementation_status"]["conversations"] == "under_development"
+    assert payload["implementation_status"]["providers"] == "under_development"
 
 
 def test_unknown_api_route_returns_structured_error(client: TestClient) -> None:
@@ -73,7 +76,7 @@ def test_unknown_api_route_returns_structured_error(client: TestClient) -> None:
 
 def test_openapi_schema_lists_api_routes(client: TestClient) -> None:
     schema = client.get("/api/openapi.json").json()
-    assert {"/api/health", "/api/info"} <= set(schema["paths"])
+    assert {"/api/health", "/api/info", "/api/project"} <= set(schema["paths"])
 
 
 def test_head_request_on_health(client: TestClient) -> None:

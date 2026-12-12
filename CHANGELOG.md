@@ -27,6 +27,77 @@ Rules:
 
 ---
 
+## [0.2.0] — Phase 2: Folder-based workspaces and the `novellire` command
+
+The `novellire` command is now the primary way to work on a novel. Running it inside a folder
+detects, initialises or opens the project there, starts the local backend and opens the
+interface — exactly as specified.
+
+### Added — Backend (`backend/`)
+
+- `novellire` CLI entry point (`app/cli/commands.py`) with subcommands:
+  - *no command*: start in the current directory (or `--project FOLDER`)
+  - `--new [--name TITLE]`: initialise a new novel project here
+  - `--open`: open an existing project; fail if the folder is not one
+  - `--port N`: request a specific port (fail if busy)
+  - `--no-browser`: start without opening the browser
+  - `stop`: stop the running Novellire instance
+  - `status`: list running instances and show this folder's state
+  - `--version`, `--help`: information flags
+- Folder-based project discovery and validation (`app/projects/`):
+  - `.novellire/project.json` marker with project id, name, dates, format version
+  - `resolve_folder()` normalises `--project`, current directory or implicit path
+  - `ProjectManager.inspect()` reports folder state without side effects
+  - `initialise()` creates the marker, project directory tree and default settings
+  - `open()` acquires a cross-process lock and loads the project
+- Cross-process project locking (`app/projects/locking.py`):
+  - JSON lock file inside `.novellire/instance.lock` recording PID, port, token
+  - Staleness determined by OS process + port liveness (no timeouts)
+  - Same-process re-entry refreshes the lock instead of colliding
+  - Lock released on shutdown via lifespan `finally` block
+- Instance registry (`app/runtime/registry.py`): publishes runtime payloads so
+  `novellire stop` and a second invocation can find the running instance
+- Launcher orchestration (`app/cli/launcher.py`):
+  - Chooses free port (or honours `--port`)
+  - Reuses a running instance on the same port instead of reporting a conflict
+  - Starts uvicorn on a daemon thread and waits for `/api/health` to answer
+  - Publishes interface URL with project ID (`/#/project/<id>`)
+  - Graceful shutdown: Ctrl+C or `novellire stop` → API shutdown → wait for port close → release lock
+- Console helpers (`app/cli/console.py`) for banners, hints, coloured output with
+  `NO_COLOR` support and encoding-safe streams
+
+### Added — Project folder structure
+
+- `.novellire/` directory with `project.json`, `instance.lock`, `settings.json`
+- Subdirectories: `memory/` (permanent, historical, working, rejected), `workflow/`
+  (checkpoints, execution_logs), `cache/`, `backups/`
+- Human-readable document folders: `StoryBible/`, `Plot/`, `Chapters/`,
+  `Manuscript/`, `Research/`, `Reports/`, `Attachments/`
+
+### Tested
+
+- 130 backend tests pass (including 18 CLI tests)
+- All CLI acceptance criteria covered by subprocess-based integration tests:
+  - `novellire --new --name "Title" --no-browser` creates project + starts server
+  - Reopening same folder restores the exact same project (project ID preserved)
+  - `novellire stop` shuts down cleanly and releases the lock
+  - `novellire --port N` reuses running instance; `--port N --no-browser` works
+  - `novellire status` reports running instances and folder state
+  - Invalid folders (file instead of folder, non-project with `--open`) refused
+  - Busy port reported as conflict with no half-created artefacts
+  - Concurrent access to same novel prevented by cross-process lock
+- `ruff` clean, `mypy --strict` clean
+
+### Not yet available
+
+- Project persistence (SQLite database), backups and import/export (Phase 3)
+- Conversations, AI providers, workflows, Story Bible, plot architecture,
+  chapter production, editorial system, narrative memory, manuscript export
+  (Phases 4–12)
+- Windows installer and distribution (Phase 13)
+
+---
+
 ## [0.1.0] — Phase 1: A running local foundation
 
 The first working version of Novellire. Nothing is simulated: the interface shows only what the
@@ -57,11 +128,11 @@ backend actually reports.
 - Typed API client (`src/services/client.ts`) turning network failures, timeouts, backend errors and
   unreadable responses into plain-language problems.
 - Live backend connection status with light polling, one in-flight request and full cancellation on
-  unmount: “Connected”, “Connected with warnings” or “Not connected”, each with an explanation.
+  unmount: "Connected", "Connected with warnings" or "Not connected", each with an explanation.
 - Editorial design system with light, dark and system themes (persisted, no flash of the wrong
   theme), accessible contrast, keyboard focus styles, reduced-motion support and a responsive layout.
 - Application shell showing real service status, internal checks, version information and feature
-  availability; unimplemented workspaces render an explicit “Under development” notice naming the
+  availability; unimplemented workspaces render an explicit "Under development" notice naming the
   phase that will deliver them.
 
 ### Added — Repository

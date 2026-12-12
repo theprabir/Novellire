@@ -46,7 +46,7 @@ export function formatUptime(seconds: number): string {
 }
 
 function formatTime(value: Date | null): string {
-  return value ? value.toLocaleTimeString(undefined, { hour12: false }) : "â€”";
+  return value ? value.toLocaleTimeString(undefined, { hour12: false }) : "—";
 }
 
 export function App() {
@@ -134,7 +134,7 @@ export function App() {
             ) : (
               <p className="muted" role="status">
                 {status === "connecting"
-                  ? "Checking the connectionâ€¦"
+                  ? "Checking the connection…"
                   : "Status is unavailable until Novellire is reachable."}
               </p>
             )}
@@ -180,7 +180,7 @@ export function App() {
                 </ul>
               </>
             ) : (
-              <p className="muted">{infoProblem ?? "Loading application informationâ€¦"}</p>
+              <p className="muted">{infoProblem ?? "Loading application information…"}</p>
             )}
           </Panel>
         </div>
