@@ -212,6 +212,38 @@ def prune_backups(project_root: Path, keep: int = DEFAULT_RETENTION) -> int:
     return removed
 
 
+def _record_backup_file(project_root: Path, relative: str, backup_type: str) -> None:
+    """Record a backup file that already exists on disk.
+
+    A restore replaces the database with the archived copy, so the row of the
+    safety backup taken just before the restore is gone. Recording the file
+    again keeps it visible in the backup history.
+    """
+
+    path = project_root / relative
+    if not path.is_file():
+        return
+    marker = ProjectLayout(root=project_root).require_marker()
+    with session_scope(project_root) as session:
+        existing = session.scalars(
+            select(BackupRecord).where(BackupRecord.storage_path == relative)
+        ).first()
+        if existing is not None:
+            return
+        session.add(
+            BackupRecord(
+                project_id=marker.project_id,
+                backup_type=backup_type,
+                storage_path=relative,
+                size_bytes=path.stat().st_size,
+                includes_database=True,
+                includes_documents=True,
+                status="verified",
+                verified_at=datetime.now(UTC),
+            )
+        )
+
+
 def ensure_project_record(project_root: Path) -> None:
     """Keep the ``projects`` table in step with ``project.json``."""
 
@@ -364,6 +396,7 @@ def restore_backup(project_root: Path, backup_id: str) -> dict[str, Any]:
 
     init_database(root)
     ensure_project_record(root)
+    _record_backup_file(root, safety["file"], "pre_restore")
     logger.info("Restored backup %s (%d files)", backup_id, restored)
     return {
         "backup_id": backup_id,

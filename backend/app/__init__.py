@@ -13,7 +13,7 @@ from importlib import metadata
 #:
 #: The version must match ``backend/pyproject.toml``, ``frontend/package.json`` and the newest entry
 #: in ``CHANGELOG.md``.
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 def get_version() -> str:
     """Return the installed Novellire version.

@@ -224,8 +224,83 @@ button {
 
 .panel__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+.panel--wide {
+  width: 100%;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.section__title {
+  font-size: 1rem;
+}
+
+/* --- Forms --------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field__label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.field__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.field__row .input {
+  flex: 1 1 16rem;
+}
+
+.field__path {
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  word-break: break-all;
+}
+
+.input {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.input::placeholder {
+  color: var(--ink-faint);
+  opacity: 0.85;
+}
+
+.input:disabled {
+  background: var(--paper-sunken);
+  color: var(--ink-faint);
+}
+
+
 
 /* --- Buttons ------------------------------------------------------------- */
 
@@ -357,6 +432,88 @@ button {
   font-weight: 600;
 }
 
+.notice {
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: var(--paper-sunken);
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.notice--success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.notice--error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* --- Tables -------------------------------------------------------------- */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--space-2) var(--space-1);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.table th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-faint);
+  font-weight: 600;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table__actions {
+  text-align: right;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- Chips --------------------------------------------------------------- */
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 2px var(--space-3);
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+}
+
 /* --- Placeholder --------------------------------------------------------- */
 
 .placeholder {
@@ -414,9 +571,26 @@ button {
   color: var(--ink-faint);
 }
 
+.facts--three {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-2) var(--space-5);
+}
+
+.facts--three li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.facts--three .facts__value {
+  text-align: left;
+}
+
 .facts__value {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
+  text-align: right;
 }
 
 /* --- Checks -------------------------------------------------------------- */
@@ -483,6 +657,47 @@ button {
 
 .features__item--available .features__state {
   color: var(--success);
+}
+
+/* --- Button variants ----------------------------------------------------- */
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.button:disabled:hover {
+  background: var(--paper);
+  border-color: var(--line-strong);
+}
+
+.button--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.button--primary:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.button--primary:disabled:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.button--small {
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.85rem;
+}
+
+/* Wider panels for tables and forms; narrow screens keep one column. */
+@media (min-width: 900px) {
+  .panel--span-2 {
+    grid-column: span 2;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

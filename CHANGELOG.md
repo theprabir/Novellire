@@ -27,6 +27,63 @@ Rules:
 
 ---
 
+## [0.3.2] — Phase 3 interface: Novel workspace, backups, export and import
+
+An author can now do all Phase 3 work in the interface, without touching the API. The interface
+creates or opens a novel, lists it, backs it up, restores a backup, exports an archive and imports
+one into a new folder.
+
+### Added — Frontend (`frontend/`)
+
+- Welcome panel (`src/ui/novel-welcome.tsx`): shows the folder Novellire was started in, reports
+  what the backend really finds there, and offers only the actions that folder allows — create a
+  novel (with an optional title) or open the novel it holds. A folder can be checked first.
+- Novel panel (`src/ui/novel-overview.tsx`): the title, the folder name, the novel ID, the creation
+  and last-opened dates, the document folders, and a button to close the novel.
+- Backups panel (`src/ui/backup-panel.tsx`): creates a backup, lists the backup history with date,
+  kind and size, and restores a backup after a confirmation. A backup whose file is missing cannot
+  be restored, and the reason is shown.
+- Export and import panel (`src/ui/transfer-panel.tsx`): exports the novel to `.novellire/exports`
+  or to a folder inside the novel, reports the written file, and imports an archive into an empty
+  folder. Import warns that it closes the open novel first.
+- Project session hook (`src/hooks/use-project.ts`): reads `GET /api/project`, shows the welcome
+  state when the backend reports no open novel, and reloads after every action.
+- Typed API client functions for inspect, create, open, close, backup, restore, export and import.
+- Feature list now names backups and export/import as available, and conversations as Phase 4.
+
+### Changed — Backend (`backend/`)
+
+- `POST /api/project/backups/{backup_id}/restore` reopens the novel after restoring, so the window
+  shows the restored marker and settings instead of the previous state held in memory.
+- A restore records the safety backup again, because restoring the database removes the row that
+  was written before the restore. The safety copy stays visible in the backup history.
+- Version bumped to `0.3.2` in `backend/pyproject.toml`, `backend/app/__init__.py`,
+  `frontend/package.json` and `frontend/package-lock.json`.
+
+### Fixed
+
+- A restored novel reported its old name, dates and settings until the folder was opened again.
+- The backup taken before a restore disappeared from the backup list.
+
+### Tested
+
+- 141 backend tests pass, 1 skipped (POSIX permission bits do not apply on Windows); `ruff` clean.
+- 24 frontend tests pass; `tsc --noEmit`, ESLint and the production build are clean.
+- New frontend tests cover: the welcome state for an empty folder, opening the novel found in a
+  folder, creating a novel, creating a backup, a restore that needs confirmation, export together
+  with import, and the honest feature list.
+- Checked by hand against a real backend and a temporary novel folder: the interface showed the
+  open novel, created a backup from the button, and listed it. Restore and import were exercised by
+  the tests, not clicked in the browser.
+
+### Not yet available
+
+- Conversations, AI providers, workflows, Story Bible, plot architecture, chapter production,
+  editorial system, narrative memory and manuscript export (Phases 4–12).
+- Windows installer and distribution (Phase 13).
+
+---
+
 ## [0.3.1] — Phase 3 complete: Backups, restore and export/import
 
 A novel can now be backed up, restored and moved between folders. Every backup stays inside the

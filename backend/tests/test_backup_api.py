@@ -82,6 +82,23 @@ def test_restore_brings_back_the_old_content(
     assert (launch_folder / restored.json()["pre_restore_backup"]).is_file()
 
 
+def test_restore_keeps_the_safety_backup_visible(
+    app_client: TestClient, launch_folder: Path
+) -> None:
+    app_client.post("/api/project/backups", json={})
+    backup_id = app_client.get("/api/project/backups").json()["backups"][0]["backup_id"]
+
+    restored = app_client.post(f"/api/project/backups/{backup_id}/restore").json()
+
+    # The restored database no longer holds the safety record, so the route
+    # writes it again: the author can still see and use that copy.
+    listed = app_client.get("/api/project/backups").json()["backups"]
+    assert restored["pre_restore_backup"] in [item["file"] for item in listed]
+    assert all(item["exists"] for item in listed)
+    # The restored novel is still the one open in this window.
+    assert app_client.get("/api/project").json()["project"]["id"]
+
+
 def test_restore_of_unknown_backup_is_reported(app_client: TestClient) -> None:
     response = app_client.post("/api/project/backups/does-not-exist/restore")
 

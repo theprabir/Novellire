@@ -60,10 +60,15 @@ def create_backup(
     response_model=RestoreResponse,
     summary="Restore a backup",
 )
-def restore_backup(project: OpenProjectDep, backup_id: str) -> RestoreResponse:
+def restore_backup(
+    project: OpenProjectDep, manager: ProjectManagerDep, backup_id: str
+) -> RestoreResponse:
     """Restore the novel from a backup. The current state is saved first."""
 
     result = backup.restore_backup(project.layout.root, backup_id)
+    # The marker and the database were replaced by the archived copies, so the
+    # open project is reopened and this window shows the restored novel.
+    manager.open(project.layout.root)
     return RestoreResponse(**result)
 
 

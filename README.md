@@ -2,9 +2,9 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 3 of 13 complete — Project database, backups and import/export. Current version `0.3.1`.**
+> **Status: Phase 3 of 13 complete — Project database, backups and import/export. Current version `0.3.2`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
-> You can back up and restore a novel, export it as one archive, and import that archive into a new folder. Conversations and AI features are **not available yet**, and the interface says so explicitly.
+> In the interface you can create or open a novel, back it up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed. Conversations and AI features are **not available yet**, and the interface says so explicitly.
 
 ---
 
@@ -29,7 +29,8 @@ Novellire is designed around three ideas:
 | Automated backend + frontend tests | ✅ Phase 1 |
 | Folder-based `novellire` command and project workspaces | ✅ Phase 2 |
 | Project database (SQLite) created and restored per project | ✅ Phase 3 |
-| Backups, restore and import/export | ✅ Phase 3 |
+| Backups, restore and import/export (interface and API) | ✅ Phase 3 |
+| Interface controls: create or open a novel, close it, check a folder | ✅ Phase 3 |
 | ChatGPT-style conversations | ⏳ Phase 4 |
 | AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
 | Creative development workflows | ⏳ Phase 6 |

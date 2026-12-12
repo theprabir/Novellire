@@ -1,11 +1,9 @@
-﻿/**
- * The application shell for Phase 1.
+/**
+ * The application shell.
  *
- * The long-term interface is a ChatGPT-style workspace (sidebar navigation,
- * central conversation, contextual document panel). Those areas are not
- * implemented yet and are therefore not shown. What is shown is the real,
- * working foundation: connection status straight from the backend health
- * endpoint, application information, and appearance settings.
+ * What is shown here is only what works today: the live backend connection,
+ * the novel open in this window, its backups and its export/import. Features
+ * that are not built are named as under development, never imitated.
  */
 
 import { useEffect, useState } from "react";
@@ -15,14 +13,22 @@ import { HealthDetails } from "./ui/health-details";
 import { Panel } from "./ui/panel";
 import { ThemeSwitcher } from "./ui/theme-switcher";
 import { WorkspacePlaceholder } from "./ui/workspace-placeholder";
+import { BackupPanel } from "./ui/backup-panel";
+import { NovelOverview } from "./ui/novel-overview";
+import { NovelWelcome } from "./ui/novel-welcome";
+import { TransferPanel } from "./ui/transfer-panel";
 import { useBackendConnection } from "./hooks/use-connection";
+import { useProject } from "./hooks/use-project";
 import { useTheme } from "./hooks/use-theme";
 import { ApiProblem, fetchInfo, type ApiInfoResponse } from "./services/client";
 
 const FEATURE_LABELS: Record<string, string> = {
   health: "Connection check",
   application_info: "Application information",
-  projects: "Novel projects and workspaces",
+  projects: "Novel folders",
+  project_restoration: "Opening a novel again",
+  backup: "Backups and restore",
+  import_export: "Export and import",
   conversations: "Conversations and chat history",
   providers: "AI providers and models",
   workflows: "Writing workflows and approvals",
@@ -30,7 +36,6 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const FEATURE_PHASES: Record<string, string> = {
-  projects: "Phase 2",
   conversations: "Phase 4",
   providers: "Phase 5",
   workflows: "Phase 6 onwards",
@@ -52,6 +57,7 @@ function formatTime(value: Date | null): string {
 export function App() {
   const connection = useBackendConnection();
   const theme = useTheme();
+  const session = useProject();
   const [info, setInfo] = useState<ApiInfoResponse | null>(null);
   const [infoProblem, setInfoProblem] = useState<string | null>(null);
 
@@ -77,6 +83,7 @@ export function App() {
 
   const { health, status, problem } = connection;
   const showDetails = status === "online" || status === "degraded";
+  const project = session.project;
 
   return (
     <div className="shell">
@@ -100,13 +107,40 @@ export function App() {
           </div>
         ) : null}
 
+        {session.problem ? (
+          <div className="alert alert--error" role="alert">
+            <p className="alert__title">That did not work</p>
+            <p>{session.problem}</p>
+          </div>
+        ) : null}
+
+        {session.state === "loading" ? (
+          <p className="muted" role="status">
+            Looking for an open novel…
+          </p>
+        ) : null}
+
+        {session.state === "none" ? (
+          <NovelWelcome busy={session.busy} onCreate={session.create} onOpen={session.open} />
+        ) : null}
+
+        {project ? (
+          <NovelOverview project={project} busy={session.busy} onClose={session.close} />
+        ) : null}
+
         <WorkspacePlaceholder
-          title="The writing studio is being built"
-          phase="Phase 2 (novel workspaces) and Phase 4 (conversations)"
-          summary="Novel projects, chats with your AI team and manuscript tools are not available yet. You can already verify that Novellire is running correctly below."
+          title="Conversations are being built"
+          phase="Phase 4"
+          summary="Chats with your AI writing team are not available yet. Backups, restore, export and import work now — see the panels below."
         />
 
         <div className="grid">
+          {project ? (
+            <BackupPanel projectId={project.project.id} onRestored={session.reload} />
+          ) : null}
+
+          <TransferPanel hasProject={project !== null} onImported={session.reload} />
+
           <Panel title="Service status" description="Reported by the running Novellire backend.">
             {showDetails && health ? (
               <ul className="facts">
