@@ -1,0 +1,15 @@
+/**
+ * Shared test environment: runs before every test file.
+ */
+
+import "@testing-library/jest-dom/vitest";
+
+import { afterEach, vi } from "vitest";
+import { cleanup } from "@testing-library/react";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+});

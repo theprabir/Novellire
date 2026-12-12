@@ -1,0 +1,171 @@
+# Novellire
+
+**Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer
+into a complete publishing house: a conversational writing team of AI agents that helps you plan,
+develop, outline, write, review and export a full novel — while *you* remain the creative director and
+approve every important decision.
+
+> **Status: Phase 1 of 13 complete — Foundation. Current version `0.1.0`.**
+> The project is being built phase by phase. What works today is the application skeleton: the local
+> backend, the web interface, configuration, logging, automated tests and a live connection between
+> the two. Novel workspaces, conversations and AI features are **not available yet** and the
+> interface says so explicitly — nothing is simulated.
+
+---
+
+## Why Novellire?
+
+Large language models can write prose. Writing a *novel* needs something else: persistent story
+memory, continuity, plot architecture, mystery logic, character knowledge and a human who decides.
+
+Novellire is designed around three ideas:
+
+1. **The author is the creative director.** AI suggestions never become story canon by themselves.
+   Chapter outlines and chapters require explicit approval.
+2. **The story lives in your folder.** A novel project is a normal folder you own, with human-readable
+   files and a structured database. No account, no cloud dependency, no service that can disappear.
+3. **Provider independence.** Cloud or local AI providers are configured and can be switched at any
+   time. Local-only operation is possible; paying for an API is never required by the application.
+
+## Features
+
+| Area | Availability |
+| --- | --- |
+| Local backend (FastAPI) with health endpoint | ✅ Phase 1 |
+| Web interface with live backend connection status | ✅ Phase 1 |
+| Light / dark / system appearance, reduced motion, keyboard-accessible controls | ✅ Phase 1 |
+| Configuration, structured logging, user-facing error messages | ✅ Phase 1 |
+| Automated backend + frontend tests | ✅ Phase 1 |
+| Folder-based `novellire` command and project workspaces | ⏳ Phase 2 |
+| Project persistence (SQLite), backups, import/export | ⏳ Phase 3 |
+| ChatGPT-style conversations | ⏳ Phase 4 |
+| AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
+| Creative development workflows | ⏳ Phase 6 |
+| Research and Story Bible | ⏳ Phase 7 |
+| Plot architecture and chapter planning | ⏳ Phase 8 |
+| Chapter production | ⏳ Phase 9 |
+| Editorial system (audits, repair, proofreading) | ⏳ Phase 10 |
+| Narrative memory | ⏳ Phase 11 |
+| Manuscript export (DOCX) | ⏳ Phase 12 |
+| Windows installer and distribution | ⏳ Phase 13 |
+
+The full roadmap, architecture and mandatory requirements are defined in the project specification
+(`AGENTS.md`, kept locally and intentionally not committed to Git).
+
+## Installation
+
+The one-command Windows installer is delivered in **Phase 13**. Until then, Novellire runs from the
+repository, using its own isolated Python virtual environment and local Node.js packages.
+
+**Requirements (development only):** Windows 11, Python 3.11+, Node.js 22.12+ (Node 24 recommended).
+
+```powershell
+# 1. Backend dependencies (inside backend/.venv — your global Python is not modified)
+cd backend
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# 2. Frontend dependencies (inside frontend/node_modules)
+cd ..\frontend
+npm install
+```
+
+## Running Novellire
+
+Two terminals, both in the repository:
+
+```powershell
+# Terminal 1 — backend (http://127.0.0.1:8000)
+cd backend
+.venv\Scripts\python.exe -m app
+
+# Terminal 2 — web interface (http://127.0.0.1:5173)
+cd frontend
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. The page shows the live status of the backend — if the backend is not
+running, the interface explains exactly that instead of pretending everything is fine.
+
+The API is documented at <http://127.0.0.1:8000/api/docs> while running in development mode.
+
+### Configuration
+
+The backend reads optional environment variables (or a `.env` file inside `backend/`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NOVELLIRE_HOST` | `127.0.0.1` | Bind address. Keep it on localhost unless you know what you are doing. |
+| `NOVELLIRE_PORT` | `8000` | Backend port. |
+| `NOVELLIRE_ENVIRONMENT` | `development` | `development`, `production` or `test`. |
+| `NOVELLIRE_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
+| `NOVELLIRE_DATA_DIR` | `%LOCALAPPDATA%\Novellire` | Per-user application data (logs, later settings and credentials). |
+| `NOVELLIRE_FRONTEND_DIR` | unset | Serve a built frontend from the backend. |
+| `NOVELLIRE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Development frontend origins. |
+
+`NOVELLIRE_API_TARGET` (default `http://127.0.0.1:8000`) tells the Vite development server where to
+proxy `/api` requests.
+
+## Project folders
+
+A Novellire novel is an ordinary folder. In later phases the launcher `novellire` will treat the
+folder you run it from as the active novel and store everything inside it:
+
+```text
+TheSilentWitness/
+├── .novellire/        # project marker, database, memory, workflow checkpoints, backups
+├── StoryBible/        # premise, characters, world, relationships, timeline, style guide
+├── Plot/              # master plot, acts, mystery architecture, chapter outlines
+├── Chapters/          # per-chapter outlines, drafts, approved versions, audit reports
+├── Manuscript/        # compiled manuscript and exports (DOCX)
+├── Research/          # research dossiers with sources and access dates
+├── Reports/           # editorial and validation reports
+└── Attachments/       # files you attach to conversations
+```
+
+Novel folders are **never** created inside this repository, and the application installation is kept
+separate from novel data, so updating or uninstalling Novellire never touches your novels.
+
+## Development
+
+| Command (from the repository root) | Purpose |
+| --- | --- |
+| `cd backend; .venv\Scripts\python.exe -m pytest -q` | Backend test suite (includes real HTTP integration tests). |
+| `cd backend; .venv\Scripts\python.exe -m ruff check app tests` | Lint the backend. |
+| `cd backend; .venv\Scripts\python.exe -m mypy app` | Static type check the backend. |
+| `cd frontend; npm run typecheck` | Type check the frontend. |
+| `cd frontend; npm test` | Frontend tests (Vitest + Testing Library). |
+| `cd frontend; npm run lint` | Lint the frontend. |
+| `cd frontend; npm run build` | Production build of the web interface. |
+
+Documentation lives in [`docs/`](docs/):
+
+- [Architecture](docs/architecture.md) — how the pieces fit together and why.
+- [Development](docs/development.md) — environment, tests, code conventions, roadmap status.
+
+## Contributing
+
+**Anyone is welcome to contribute** — code, tests, design, documentation, bug reports or ideas. Start
+with [`CONTRIBUTING.md`](CONTRIBUTING.md): it covers the development setup, the quality gates every
+change must pass, coding and commit standards, security reporting and the project principles no
+change may break.
+
+## Repository rules
+
+- **No automated Git operations.** This repository is never committed or pushed by tooling; all
+  version-control actions belong to the author.
+- `AGENTS.md` (the internal build specification) is intentionally excluded from Git via
+  `.gitignore`.
+- Nothing generated (virtual environments, `node_modules`, builds, logs, secrets, novel projects)
+  is ever committed.
+
+## Licence
+
+MIT License © 2026 Prabir Kumar Das — see [LICENSE](LICENSE).
+
+## Changelog and versioning
+
+See [CHANGELOG.md](CHANGELOG.md) — one titled entry per version, newest first. Versions are
+`0.<phase>.<patch>`: the middle number is the completed development phase, the last number is a
+minor change within it, and the leading `0` becomes `1` once Novellire is production-ready.

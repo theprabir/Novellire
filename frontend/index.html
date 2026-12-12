@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Novellire — your local AI-assisted novel-writing studio." />
+    <title>Novellire</title>
+    <script>
+      // Apply the saved appearance before first paint to avoid a flash of the
+      // wrong theme. Falls back to the operating system preference.
+      (function () {
+        try {
+          var stored = window.localStorage.getItem("novellire.theme");
+          var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var theme = stored === "light" || stored === "dark" ? stored : dark ? "dark" : "light";
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch (error) {
+          /* Defaults from the shell are fine. */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Novellire needs JavaScript enabled in this browser.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

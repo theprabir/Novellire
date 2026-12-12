@@ -1,0 +1,105 @@
+# ============================================================================
+# Novellire — repository exclusion rules
+#
+# Purpose: keep generated artefacts, local environments, caches, secrets and
+# user data OUT of Git. Everything below is either reproducible from tracked
+# sources or machine/user specific.
+#
+# IMPORTANT — repository instructions:
+#   AGENTS.md is the author's internal build specification. The author does
+#   NOT want it committed, so it is ignored intentionally below.
+#
+# NOTE — novel project folders:
+#   A Novellire novel project is a *separate* folder that the user creates
+#   anywhere (e.g. D:\MyNovels\MyNovel). It is never created inside this
+#   repository. See also frontend/.gitignore and additively-maintained
+#   entries if a developer creates a sample project for manual testing
+#   (put such samples in a folder named like `.local-samples/`).
+# ============================================================================
+
+# --- Repository instructions / local-only notes -----------------------------
+/AGENTS.md
+
+# --- Operating system ------------------------------------------------------
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+._*
+
+# --- Editors and IDEs ------------------------------------------------------
+.vscode/
+.idea/
+*.iml
+*.suo
+*.user
+*.swp
+*~
+
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+ENV/
+*.log
+*.sqlite3
+*.db-journal
+
+# --- Node / frontend --------------------------------------------------------
+node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/coverage/
+frontend/.vite/
+frontend/*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite-inspect/
+
+# --- Environment files and secrets ------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
+credentials.*
+
+# --- Novellire runtime data (never committed) -------------------------------
+# Application-level user data lives outside the repository, but guard against
+# accidentally pointing dev configuration at the repo root.
+.novellire/
+*.novellire-backup
+backups/
+exports/
+.local-samples/
+
+# --- Test and tooling output ------------------------------------------------
+playwright-report/
+test-results/
+coverage/
+
+# --- Packaging / installer output -------------------------------------------
+installer/out/
+installer/build/
+installer/.cache/
+*.msi
+*.msix
+*.exe
+*.zip

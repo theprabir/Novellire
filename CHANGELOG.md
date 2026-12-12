@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to Novellire are documented in this file, one entry per released version, newest
+first. Unfinished work is never described as complete: every entry is titled with a short, plain
+description of what that version actually delivers.
+
+---
+
+## Versioning scheme
+
+Novellire is built in 13 development phases. The version number reflects them directly:
+
+| Part | Meaning |
+| --- | --- |
+| `0.x.y` | Pre-release development. `0` stays until Novellire is production-ready. |
+| `x` | **Development phase.** The middle number advances once per completed phase (`0.1.0` = Phase 1, `0.2.0` = Phase 2, …). |
+| `y` | **Minor changes within the current phase.** Small, self-contained improvements and fixes that do not complete a phase (`0.1.1`, `0.1.2`, …). |
+| `1.x.y` | Production-ready release. The leading number becomes `1` once the product is finished and distributed. |
+
+Rules:
+
+- A phase is released as `0.<phase>.0` and is published only when that phase's acceptance criteria
+  are met and every quality gate passes.
+- A patch release (`0.<phase>.<n>`) is published for small changes inside an already released phase.
+- Every version, patch or phase, gets a title that says what the version improves — long enough to be
+  clear, short enough to scan.
+
+---
+
+## [0.1.0] — Phase 1: A running local foundation
+
+The first working version of Novellire. Nothing is simulated: the interface shows only what the
+backend actually reports.
+
+### Added — Backend (`backend/`)
+
+- FastAPI application assembled by a single factory (`app/main.py:create_app`) used by the
+  development server, packaged builds and the tests.
+- Application settings via `pydantic-settings` with the `NOVELLIRE_` environment prefix, immutable
+  validated configuration, per-user data directory resolution for Windows/macOS/Linux.
+- Structured console logging plus optional rotating file logging; the log level can be changed at
+  runtime without recreating handlers.
+- Consistent, user-facing error handling: structured `{"error": {...}}` responses, sanitised
+  unexpected errors, plain-language validation feedback that never leaks internals.
+- Local-first security guard (`LocalOnlyMiddleware`) that refuses requests carrying a non-local
+  `Origin`, plus path-traversal-safe path resolution for future project routes.
+- Health endpoint (`GET`/`HEAD` `/api/health`) reporting version, API version, environment, uptime,
+  server time and real component checks.
+- Application information endpoint (`GET /api/info`) with an explicit per-feature implementation
+  status, so unavailable features can never be presented as working.
+- OpenAPI documentation (`/api/docs`, `/api/openapi.json`) for every published endpoint.
+- `python -m app` development entry point with `--host`, `--port`, `--reload`, `--log-level`.
+
+### Added — Frontend (`frontend/`)
+
+- React 19 + TypeScript 5.9 + Vite 8 application skeleton with strict TypeScript settings.
+- Typed API client (`src/services/client.ts`) turning network failures, timeouts, backend errors and
+  unreadable responses into plain-language problems.
+- Live backend connection status with light polling, one in-flight request and full cancellation on
+  unmount: “Connected”, “Connected with warnings” or “Not connected”, each with an explanation.
+- Editorial design system with light, dark and system themes (persisted, no flash of the wrong
+  theme), accessible contrast, keyboard focus styles, reduced-motion support and a responsive layout.
+- Application shell showing real service status, internal checks, version information and feature
+  availability; unimplemented workspaces render an explicit “Under development” notice naming the
+  phase that will deliver them.
+
+### Added — Repository
+
+- MIT licence, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/architecture.md`,
+  `docs/development.md`.
+- `.gitignore` covering environments, builds, caches, secrets, logs and runtime data; `AGENTS.md`
+  excluded from version control on purpose.
+- Isolated toolchains: backend dependencies live only in `backend/.venv`, frontend dependencies only
+  in `frontend/node_modules`.
+
+### Tested
+
+- Backend: 47 tests (configuration, health, error contract, security, logging, real-server HTTP
+  integration); `ruff` clean; `mypy --strict` clean.
+- Frontend: 18 tests (API client, connection hook, theme switcher, panel, application shell);
+  `tsc --noEmit` clean; ESLint clean; production build verified.
+- Manual end-to-end check: real backend process and real Vite dev server, health/info responses,
+  `HEAD` probe, foreign-origin rejection, `/api` proxy path.
+
+### Not yet available
+
+- The `novellire` command, folder-based project detection and the welcome/initialisation screen
+  (Phase 2).
+- Project database, persistence, backups and import/export (Phase 3).
+- Conversations, AI providers, workflows, Story Bible, plot architecture, chapter production,
+  editorial system, narrative memory and manuscript export (Phases 4–12).
+- Installer and distribution (Phase 13).
+
+---
+
+## How to read an entry
+
+- `Added` — new capability that works and is tested.
+- `Changed` — behaviour or implementation changed.
+- `Fixed` — a defect that existed in a previous version.
+- `Security` — security or privacy related change.
+- `Tested` — what was verified for that version.
+- `Not yet available` — planned work that does **not** work yet.
+
+## Links
+
+- Compare versions: the entries above are ordered newest first.
+- Roadmap and phase acceptance criteria: `AGENTS.md` (kept locally, not committed to Git).

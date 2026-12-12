@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "novellire"
+# Versioning: 0.<completed development phase>.<patch within that phase>.
+# Keep in sync with app/__init__.py, frontend/package.json and CHANGELOG.md.
+version = "0.1.0"
+description = "Novellire - local-first AI-powered novel-writing studio."
+readme = "../README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["../LICENSE"]
+authors = [{ name = "Prabir Kumar Das" }]
+dependencies = [
+    "fastapi[standard-no-fastapi-cloud-cli]==0.168.0",
+    "uvicorn[standard]==0.56.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: tests that touch the real file system or network ports",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+plugins = ["pydantic.mypy"]
+exclude = ["tests/"]
+
+[[tool.mypy.overrides]]
+module = ["uvicorn.*"]
+ignore_missing_imports = true
