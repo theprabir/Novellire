@@ -88,7 +88,7 @@ def _read_project_settings(layout: ProjectLayout) -> ProjectSettingsDocument:
         ) from exc
 
 
-def _project_response(project: OpenProject) -> ProjectResponse:
+def project_response(project: OpenProject) -> ProjectResponse:
     layout = project.layout
     settings_document = _read_project_settings(layout)
     return ProjectResponse(
@@ -110,7 +110,7 @@ def _project_response(project: OpenProject) -> ProjectResponse:
 def current_project(project: OpenProjectDep) -> ProjectResponse:
     """Return the novel that is open in this Novellire window."""
 
-    return _project_response(project)
+    return project_response(project)
 
 
 @router.get(
@@ -200,7 +200,7 @@ def initialise_project(
 
     project = manager.initialise(requested, name)
     runtime.register_project(project)
-    return _project_response(project)
+    return project_response(project)
 
 
 @router.post("/open", response_model=ProjectResponse, summary="Open a novel")
@@ -217,7 +217,7 @@ def open_project(
         raise ProjectPathInvalidError("No folder was chosen.", details={"reason": "no_folder"})
     project = manager.open(requested)
     runtime.register_project(project)
-    return _project_response(project)
+    return project_response(project)
 
 
 @router.put("/settings", response_model=ProjectResponse, summary="Update project settings")
@@ -231,7 +231,7 @@ def update_settings(
     current = _read_project_settings(layout)
     updated = current.model_copy(update={"editor_notes": payload.editor_notes})
     write_json_atomic(layout.settings_path, updated.model_dump(mode="json"), overwrite=True)
-    return _project_response(project)
+    return project_response(project)
 
 
 @router.post(

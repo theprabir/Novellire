@@ -6,7 +6,6 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter
 
@@ -25,7 +24,8 @@ from app.core.logging import get_logger
 router = APIRouter(tags=["system"])
 logger = get_logger("api.system")
 
-#: Features that are not yet implemented are reported honestly so the interface never presents missing functionality as available. This mapping
+#: Features that are not yet implemented are reported honestly, so the
+#: interface never presents missing functionality as available. This mapping
 #: is updated by the phase that actually delivers each feature.
 _IMPLEMENTATION_STATUS: dict[str, str] = {
     "health": "available",
@@ -36,8 +36,8 @@ _IMPLEMENTATION_STATUS: dict[str, str] = {
     "providers": "under_development",
     "workflows": "under_development",
     "manuscript_export": "under_development",
-    "backup": "under_development",
-    "import_export": "under_development",
+    "backup": "available",
+    "import_export": "available",
 }
 
 #: How long the server waits before stopping, so the response can be sent.

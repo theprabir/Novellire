@@ -77,58 +77,6 @@ def resolve_folder(folder: str | os.PathLike[str] | None) -> Path:
     return resolved
 
 
-def _get_session_factory(project_root: Path):
-    """Get the session factory for a project (lazy import to avoid circular deps)."""
-    from app.database.session import get_engine, project_id_from_root, get_session_factory as _get_sess
-
-    project_id = project_id_from_root(project_root)
-    if project_id not in _get_sess.__dict__.get("_engines", {}):  # type: ignore
-        pass  # placeholder - real init happens in ensure_open etc.
-    # Actually just delegate to the session module functions that are safe to call
-    from app.database.session import get_engine as _get_engine, get_session_factory as _get_factory  # type: ignore
-    return _get_engine(project_root), _get_factory(project_root)
-
-
-def ensure_session(project_root: Path):
-    """Ensure a session factory is available for the project root."""
-    from app.database.session import get_engine, get_session_factory
-
-    get_engine(project_root)
-    from app.database.session import project_id_from_root
-    pid = project_id_from_root(project_root)
-    # The actual factory is cached by project_id in the session module
-
-
-@dataclass(frozen=True)
-class OpenProject:
-    """A project that this instance has opened."""
-
-    layout: ProjectLayout
-    marker: ProjectMarker
-    lock: ProjectLock | None = None
-    opened_read_only: bool = False
-
-
-def resolve_folder(folder: str | os.PathLike[str] | None) -> Path:
-    """Expand and validate a folder path supplied by the user or the CLI."""
-
-    raw = Path(folder).expanduser() if folder is not None else Path.cwd()
-    try:
-        resolved = raw.resolve(strict=False)
-    except OSError as exc:
-        raise ProjectPathInvalidError(
-            "That folder cannot be opened.", details={"reason": "unresolvable"}
-        ) from exc
-    if not resolved.is_absolute():
-        resolved = (Path.cwd() / resolved).resolve(strict=False)
-    if _RESERVED_INTERNAL & set(resolved.parts):
-        raise ProjectPathInvalidError(
-            "Novellire internal folders cannot be used as a novel folder.",
-            details={"reason": "internal_folder"},
-        )
-    return resolved
-
-
 class ProjectManager:
     """Opens, creates and inspects novel folders for this process."""
 
@@ -233,8 +181,10 @@ class ProjectManager:
 
         # Initialise the project database (creates .novellire/project.db with all 22 tables)
         from app.database.session import init_database
+        from app.projects.backup import ensure_project_record
 
         init_database(root)
+        ensure_project_record(root)
 
         return self.open(root, activate=True)
 
@@ -285,6 +235,15 @@ class ProjectManager:
         except OSError:  # pragma: no cover - read-only folders
             logger.warning("Could not update last_opened_at for %s", root)
 
+        # Restoring a project also restores its database: create it when a
+        # marker exists without one, and keep the projects table current.
+        from app.database.session import database_exists, init_database
+        from app.projects.backup import ensure_project_record
+
+        if not database_exists(root):
+            init_database(root)
+        ensure_project_record(root)
+
         project = OpenProject(
             layout=layout, marker=updated, lock=lock, opened_read_only=read_only
         )
@@ -297,12 +256,17 @@ class ProjectManager:
     def close(self) -> None:
         """Release the current project (used on shutdown)."""
 
-        # Close the project database to release file locks (Windows)
+        # Release the lock even when the database cannot be closed, so a
+        # failed shutdown never leaves the novel locked for the next start.
         from app.database.session import close_project_database
+
         if self._open is not None:
-            close_project_database(self._open.layout.root)
-        if self._open and self._open.lock is not None:
-            self._open.lock.release()
+            try:
+                close_project_database(self._open.layout.root)
+            except Exception:  # pragma: no cover - disposal is best effort
+                logger.warning("Could not close the project database cleanly.")
+            if self._open.lock is not None:
+                self._open.lock.release()
         self._open = None
         self._notify()
 

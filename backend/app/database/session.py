@@ -7,16 +7,13 @@ This module provides engine creation, session factories, and utilities.
 from __future__ import annotations
 
 import contextlib
-import os
+from collections.abc import Generator
 from pathlib import Path
-from typing import Generator, Optional
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlmodel import SQLModel
-
-from app.database.models import get_all_models
 
 # Per-project engines cache: project_id -> Engine
 _engines: dict[str, Engine] = {}
@@ -143,8 +140,7 @@ def close_project_database(project_root: Path) -> None:
     if project_id in _engines:
         _engines[project_id].dispose()
         del _engines[project_id]
-    if project_id in _session_factories:
-        del _session_factories[project_id]
+    _session_factories.pop(project_id, None)
 
 
 def close_all_databases() -> None:
@@ -174,17 +170,17 @@ def vacuum_database(project_root: Path) -> None:
 
 
 __all__ = [
-    "get_database_path",
+    "close_all_databases",
+    "close_project_database",
     "create_engine_for_project",
+    "database_exists",
+    "drop_database",
+    "get_database_path",
+    "get_database_size",
     "get_engine",
     "get_session_factory",
-    "session_scope",
     "init_database",
-    "drop_database",
-    "close_project_database",
-    "close_all_databases",
-    "database_exists",
-    "get_database_size",
-    "vacuum_database",
     "project_id_from_root",
+    "session_scope",
+    "vacuum_database",
 ]

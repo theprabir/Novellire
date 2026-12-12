@@ -27,6 +27,56 @@ Rules:
 
 ---
 
+## [0.3.1] — Phase 3 complete: Backups, restore and export/import
+
+A novel can now be backed up, restored and moved between folders. Every backup stays inside the
+novel, a restore saves the current state first, and an exported archive can be imported as a new
+novel folder. Phase 3 is complete.
+
+### Added — Backend (`backend/`)
+
+- Backup service (`app/projects/backup.py`): creates a zip file in `.novellire/backups` holding the
+  database, the project marker, the project settings and the document folders. The database is
+  checkpointed first, so the copy is complete. Each backup is recorded in the `backup_records`
+  table and checked after writing.
+- Restore (`POST /api/project/backups/{backup_id}/restore`): takes a fresh backup of the current
+  state, closes the database, replaces the files from the archive and recreates the database. The
+  response names the safety backup.
+- Retention: only the newest backups are kept (default 5, maximum 50, set per request). Older
+  files and their records are removed.
+- Portable export (`POST /api/project/export`): writes the same archive to `.novellire/exports`, or
+  to a folder you choose inside the novel. Every export is recorded in `export_jobs`.
+- Import (`POST /api/project/import`): creates a new novel folder from an export archive, checks
+  every archive path before extraction, refuses a folder that is not empty, and opens the imported
+  novel with its original project ID.
+- Backup routes (`app/api/routes/backups.py`): list backups, create a backup, restore, export and
+  import. `/api/info` now reports `backup` and `import_export` as `available`.
+
+### Changed — Backend
+
+- Opening a project creates its database when the file is missing, and keeps the `projects` table
+  in step with `project.json`, so backups and exports always have a project row to point at.
+- `ProjectManager.close()` releases the project lock even when the database cannot be closed, so a
+  failed shutdown never leaves a novel locked.
+- Version bumped to `0.3.1` in `backend/pyproject.toml`, `backend/app/__init__.py` and
+  `frontend/package.json`.
+
+### Tested
+
+- 140 backend tests pass, 1 skipped (POSIX permission bits do not apply on Windows).
+- New tests cover: backup file contents, restore of a changed document, the safety backup, an
+  unknown backup ID, retention, export, refusal to export outside the novel, import with the same
+  project ID, refusal of a filled folder and refusal of a foreign archive.
+- `ruff` clean.
+
+### Not yet available
+
+- Conversations, AI providers, workflows, Story Bible, plot architecture, chapter production,
+  editorial system, narrative memory and manuscript export (Phases 4–12).
+- Windows installer and distribution (Phase 13).
+
+---
+
 ## [0.3.0] — Phase 3 in progress: Project database
 
 Every novel folder now gets its own SQLite database at `.novellire/project.db`. The database and its

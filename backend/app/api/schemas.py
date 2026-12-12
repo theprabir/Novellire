@@ -141,6 +141,84 @@ class ShutdownResponse(BaseModel):
     stopping: bool = True
 
 
+# -- backups, export and import ---------------------------------------------
+
+
+class BackupSummary(BaseModel):
+    """One backup file in the novel's history."""
+
+    backup_id: str
+    backup_type: str
+    file: str = Field(description="Path inside the novel folder.")
+    size_bytes: int
+    status: str
+    created_at: datetime
+    exists: bool = Field(description="The file is still on disk.")
+
+
+class BackupListResponse(BaseModel):
+    """Response of ``GET /api/project/backups``."""
+
+    backups: list[BackupSummary] = Field(default_factory=list)
+
+
+class BackupCreateRequest(BaseModel):
+    """Body of ``POST /api/project/backups``."""
+
+    backup_type: Literal["manual", "automatic"] = "manual"
+    retention: int = Field(
+        default=5, ge=1, le=50, description="How many backups to keep inside the novel."
+    )
+
+
+class BackupCreatedResponse(BaseModel):
+    """Response of ``POST /api/project/backups``."""
+
+    backup_type: str
+    file: str
+    size_bytes: int
+    files: int = Field(description="Number of files stored in the archive.")
+    status: str
+    created_at: datetime
+
+
+class RestoreResponse(BaseModel):
+    """Response of ``POST /api/project/backups/{backup_id}/restore``."""
+
+    backup_id: str
+    restored_files: int
+    database_restored: bool
+    pre_restore_backup: str = Field(
+        description="Backup taken from the previous state before restoring."
+    )
+
+
+class ExportRequest(BaseModel):
+    """Body of ``POST /api/project/export``."""
+
+    destination: str | None = Field(
+        default=None,
+        description="Folder inside the novel. Defaults to .novellire/exports.",
+    )
+
+
+class ExportResponse(BaseModel):
+    """Response of ``POST /api/project/export``."""
+
+    job_id: str
+    output_path: str
+    size_bytes: int
+    files: int
+    format: str
+
+
+class ProjectImportRequest(BaseModel):
+    """Body of ``POST /api/project/import``."""
+
+    archive: str = Field(description="Archive file created by an export.")
+    folder: str = Field(description="Empty folder to create the novel in.")
+
+
 class ApplicationSystemStatus(BaseModel):
     """Response of ``GET /api/system/status`` - what this server is doing."""
 
