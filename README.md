@@ -2,9 +2,10 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 3 of 13 complete — Project database, backups and import/export. Current version `0.3.2`.**
+> **Status: Phase 4 of 13 complete — Chat interface. Current version `0.4.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
-> In the interface you can create or open a novel, back it up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed. Conversations and AI features are **not available yet**, and the interface says so explicitly.
+> In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
+> The chat needs one model connection, set in **Settings**. Without it Novellire keeps your message and says why it cannot answer. Story Bible, workflows and manuscript export are **not available yet**, and the interface says so explicitly.
 
 ---
 
@@ -31,7 +32,9 @@ Novellire is designed around three ideas:
 | Project database (SQLite) created and restored per project | ✅ Phase 3 |
 | Backups, restore and import/export (interface and API) | ✅ Phase 3 |
 | Interface controls: create or open a novel, close it, check a folder | ✅ Phase 3 |
-| ChatGPT-style conversations | ⏳ Phase 4 |
+| ChatGPT-style conversations with saved history and streamed answers | ✅ Phase 4 |
+| Text attachments in a conversation | ✅ Phase 4 |
+| One OpenAI-compatible model connection (Ollama, LM Studio, OpenAI, OpenRouter) | ✅ Phase 4 |
 | AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
 | Creative development workflows | ⏳ Phase 6 |
 | Research and Story Bible | ⏳ Phase 7 |

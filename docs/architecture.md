@@ -34,9 +34,11 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Backend | Python 3.11, FastAPI (Starlette, Uvicorn) | Phase 1 ✅ |
 | Configuration | pydantic-settings | Phase 1 ✅ |
 | Logging | `logging` + rotating files | Phase 1 ✅ |
-| Persistence | SQLite (planned: SQLAlchemy/SQLModel) | Phase 3 |
+| Persistence | SQLite (SQLAlchemy/SQLModel) | Phase 3 ✅ |
+| Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events | Phase 4 ✅ |
+| Model link | One OpenAI-compatible connection (Ollama, LM Studio, OpenAI, OpenRouter) | Phase 4 ✅ |
 | Workflows | LangGraph-style stateful graph, checkpoints in SQLite | Phases 6-10 |
-| AI providers | Provider abstraction (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | Phase 5 |
+| AI providers | Full provider abstraction (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | Phase 5 |
 | Documents | python-docx | Phase 12 |
 
 ## 3. Installation data versus project data
@@ -117,17 +119,17 @@ frontend/src/
   themes swap token values, so components need no theme-specific code.
 - **Light polling.** The connection hook polls every 15 s, never runs two requests concurrently and
   cancels on unmount — appropriate for the modest target hardware.
-- **Honest placeholders.** Unimplemented workspaces render `WorkspacePlaceholder`, which names the
-  phase that will deliver them.
+- **Honest gap.** The sidebar lists only the views that exist (chat, project and backups, settings).
+  A feature that is not built is named as under development in the feature list; nothing is faked.
 
 ## 6. Roadmap mapping
 
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Foundation: structure, skeletons, config, logging, tests | ✅ Completed |
-| 2 | CLI (`novellire`), folder detection, projects, locking, launcher | Next |
-| 3 | Persistence: SQLite, migrations, metadata, backups, import/export | Planned |
-| 4 | Chat interface: conversations, streaming, attachments, contextual panel | Planned |
+| 2 | CLI (`novellire`), folder detection, projects, locking, launcher | ✅ Completed |
+| 3 | Persistence: SQLite, migrations, metadata, backups, import/export | ✅ Completed |
+| 4 | Chat interface: conversations, streaming, attachments, contextual panel | ✅ Completed |
 | 5 | Model management: providers, registry, per-agent assignment, keys, free-only | Planned |
 | 6 | Creative development workflows | Planned |
 | 7 | Research and Story Bible | Planned |

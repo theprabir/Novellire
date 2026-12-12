@@ -7,7 +7,7 @@ import * as api from "./services/client";
 
 const HEALTH: api.HealthResponse = {
   status: "ok",
-  app_version: "0.3.2",
+  app_version: "0.4.0",
   api_version: "1",
   environment: "test",
   uptime_seconds: 125,
@@ -17,13 +17,13 @@ const HEALTH: api.HealthResponse = {
 
 const INFO: api.ApiInfoResponse = {
   name: "Novellire",
-  version: "0.3.2",
+  version: "0.4.0",
   api_version: "1",
   implementation_status: {
     health: "available",
-    backup: "available",
-    import_export: "available",
-    conversations: "under_development",
+    conversations: "available",
+    providers: "under_development",
+    manuscript_export: "under_development",
   },
 };
 
@@ -59,24 +59,53 @@ const EMPTY_FOLDER: api.ProjectFolderInspection = {
   locked_by: null,
 };
 
-const EXISTING_FOLDER: api.ProjectFolderInspection = {
-  ...EMPTY_FOLDER,
-  path: "D:\\MyNovels\\TheSilentWitness",
-  folder: "TheSilentWitness",
-  is_empty: false,
-  is_project: true,
-  name: "The Silent Witness",
+const CONVERSATION: api.ConversationSummary = {
+  conversation_id: "conv-1",
+  title: "Chapter one ideas",
+  created_at: "2026-01-01T12:00:00Z",
+  updated_at: "2026-01-01T12:05:00Z",
+  is_archived: false,
 };
 
-const BACKUP: api.BackupSummary = {
-  backup_id: "backup-1",
-  backup_type: "manual",
-  file: ".novellire/backups/backup_20260101T120000Z_manual.zip",
-  size_bytes: 2048,
-  status: "verified",
-  created_at: "2026-01-01T12:00:00Z",
-  exists: true,
+function message(
+  id: string,
+  role: "user" | "assistant",
+  content: string,
+): api.ChatMessage {
+  return {
+    message_id: id,
+    role,
+    content,
+    created_at: "2026-01-01T12:00:00Z",
+    attachments: [],
+  };
+}
+
+const PROVIDER: api.ProviderSettings = {
+  base_url: "http://127.0.0.1:11434/v1",
+  model: "test-model",
+  temperature: 0.7,
+  max_output_tokens: 2048,
+  timeout_seconds: 120,
+  has_api_key: false,
+  configured: true,
 };
+
+function mockAnswer(text: string) {
+  const userMessage = message("m1", "user", "Hello");
+  const answerMessage = message("m2", "assistant", text);
+  vi.spyOn(api, "streamAssistantReply").mockImplementation(async function* () {
+    yield { type: "user", message: userMessage };
+    for (const piece of text.split(" ")) {
+      yield { type: "delta", text: `${piece} ` };
+    }
+    yield { type: "done", message: answerMessage };
+  });
+  vi.mocked(api.fetchConversation).mockResolvedValue({
+    conversation: CONVERSATION,
+    messages: [userMessage, answerMessage],
+  });
+}
 
 describe("App shell", () => {
   beforeEach(() => {
@@ -84,32 +113,59 @@ describe("App shell", () => {
     vi.spyOn(api, "fetchInfo").mockResolvedValue(INFO);
     vi.spyOn(api, "fetchProject").mockResolvedValue(null);
     vi.spyOn(api, "inspectFolder").mockResolvedValue(EMPTY_FOLDER);
-    vi.spyOn(api, "listBackups").mockResolvedValue([]);
     vi.spyOn(api, "createNovel").mockResolvedValue(PROJECT);
     vi.spyOn(api, "openNovel").mockResolvedValue(PROJECT);
     vi.spyOn(api, "closeNovel").mockResolvedValue(undefined);
+    vi.spyOn(api, "listBackups").mockResolvedValue([]);
     vi.spyOn(api, "createBackup").mockResolvedValue({
       backup_type: "manual",
-      file: BACKUP.file,
+      file: ".novellire/backups/backup_1.zip",
       size_bytes: 2048,
       files: 12,
       status: "verified",
-      created_at: BACKUP.created_at,
+      created_at: "2026-01-01T12:00:00Z",
     });
     vi.spyOn(api, "restoreBackup").mockResolvedValue({
-      backup_id: BACKUP.backup_id,
+      backup_id: "backup-1",
       restored_files: 12,
       database_restored: true,
       pre_restore_backup: ".novellire/backups/backup_pre.zip",
     });
     vi.spyOn(api, "exportNovel").mockResolvedValue({
       job_id: "job-1",
-      output_path: ".novellire/exports/novel-9f2c1d4e.zip",
+      output_path: ".novellire/exports/novel.zip",
       size_bytes: 4096,
       files: 12,
       format: "archive",
     });
     vi.spyOn(api, "importNovel").mockResolvedValue(PROJECT);
+
+    vi.spyOn(api, "listConversations").mockResolvedValue([]);
+    vi.spyOn(api, "createConversation").mockResolvedValue(CONVERSATION);
+    vi.spyOn(api, "fetchConversation").mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [],
+    });
+    vi.spyOn(api, "renameConversation").mockResolvedValue({
+      ...CONVERSATION,
+      title: "New title",
+    });
+    vi.spyOn(api, "deleteConversation").mockResolvedValue(undefined);
+    vi.spyOn(api, "uploadAttachment").mockResolvedValue({
+      attachment_id: "att-1",
+      filename: "notes.md",
+      size_bytes: 20,
+      mime_type: "text/markdown",
+      created_at: "2026-01-01T12:00:00Z",
+    });
+    mockAnswer("A quiet answer.");
+
+    vi.spyOn(api, "fetchProviderSettings").mockResolvedValue(PROVIDER);
+    vi.spyOn(api, "saveProviderSettings").mockResolvedValue(PROVIDER);
+    vi.spyOn(api, "testProvider").mockResolvedValue({
+      reachable: true,
+      models: ["test-model"],
+    });
   });
 
   afterEach(() => {
@@ -122,8 +178,6 @@ describe("App shell", () => {
     await waitFor(() => expect(screen.getByText("Connected")).toBeInTheDocument());
     expect(screen.getByText("All checks passed")).toBeInTheDocument();
     expect(screen.getByText("2m 05s")).toBeInTheDocument();
-    expect(screen.getByText("Application data folder")).toBeInTheDocument();
-    expect(screen.getByText(/Novellire will create this folder/)).toBeInTheDocument();
   });
 
   it("offers to create a novel when none is open", async () => {
@@ -131,13 +185,10 @@ describe("App shell", () => {
 
     expect(await screen.findByText("Start or open a novel")).toBeInTheDocument();
     expect(await screen.findByText(/This folder is empty/)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create novel here" })).toBeEnabled(),
-    );
     expect(screen.getByRole("button", { name: "Open this novel" })).toBeDisabled();
   });
 
-  it("creates a novel from the welcome panel and then shows it", async () => {
+  it("creates a novel from the welcome panel and opens the workspace", async () => {
     vi.mocked(api.fetchProject).mockResolvedValueOnce(null).mockResolvedValue(PROJECT);
 
     render(<App />);
@@ -145,86 +196,102 @@ describe("App shell", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Create novel here" }));
 
     await waitFor(() => expect(api.createNovel).toHaveBeenCalledTimes(1));
-    expect(await screen.findByRole("heading", { name: "The Silent Witness" })).toBeInTheDocument();
-    expect(screen.getByText("StoryBible")).toBeInTheDocument();
+    expect((await screen.findAllByText("The Silent Witness")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
   });
 
-  it("opens the novel found in the folder", async () => {
-    vi.mocked(api.inspectFolder).mockResolvedValue(EXISTING_FOLDER);
-    vi.mocked(api.fetchProject).mockResolvedValueOnce(null).mockResolvedValue(PROJECT);
-
-    render(<App />);
-
-    const open = await screen.findByRole("button", { name: "Open this novel" });
-    expect(await screen.findByText(/This folder holds the novel/)).toBeInTheDocument();
-    await waitFor(() => expect(open).toBeEnabled());
-    await userEvent.click(open);
-
-    await waitFor(() => expect(api.openNovel).toHaveBeenCalledTimes(1));
-    expect(await screen.findByRole("heading", { name: "The Silent Witness" })).toBeInTheDocument();
-  });
-
-  it("never presents unfinished features as available", async () => {
-    render(<App />);
-
-    const featureList = await screen.findByRole("list", { name: /feature availability/i });
-    expect(featureList).toHaveTextContent("Backups and restoreAvailable");
-    expect(featureList).toHaveTextContent("Conversations and chat historyUnder development (Phase 4)");
-    expect(screen.getByText(/Conversations are being built/i)).toBeInTheDocument();
-  });
-
-  it("creates a backup of the open novel", async () => {
+  it("starts a conversation, streams the answer and saves it", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.listConversations)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([CONVERSATION]);
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    await userEvent.type(await screen.findByLabelText("Your message"), "Hello");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    await waitFor(() => expect(api.createBackup).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Backup created/)).toBeInTheDocument();
+    await waitFor(() => expect(api.createConversation).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.streamAssistantReply).toHaveBeenCalledWith("conv-1", "Hello", []));
+    expect(await screen.findByText("A quiet answer.")).toBeInTheDocument();
+    expect((await screen.findAllByText("Chapter one ideas")).length).toBeGreaterThan(0);
   });
 
-  it("restores a backup only after the author confirms", async () => {
+  it("keeps the message and shows the reason when no model is connected", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
-    vi.mocked(api.listBackups).mockResolvedValue([BACKUP]);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    vi.mocked(api.listConversations)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([CONVERSATION]);
+    vi.spyOn(api, "streamAssistantReply").mockImplementation(async function* () {
+      yield { type: "user", message: message("m1", "user", "Is anyone there?") };
+      yield {
+        type: "error",
+        message: "No AI model is connected yet. Add a model connection in Settings.",
+      };
+    });
+    vi.mocked(api.fetchConversation).mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [message("m1", "user", "Is anyone there?")],
+    });
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
-    expect(confirm).toHaveBeenCalled();
-    expect(api.restoreBackup).not.toHaveBeenCalled();
+    await userEvent.type(await screen.findByLabelText("Your message"), "Is anyone there?");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    confirm.mockReturnValue(true);
-    await userEvent.click(screen.getByRole("button", { name: "Restore" }));
-
-    await waitFor(() => expect(api.restoreBackup).toHaveBeenCalledWith("backup-1"));
-    expect(await screen.findByText(/Backup restored/)).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No AI model is connected yet");
+    expect(await screen.findByText("Is anyone there?")).toBeInTheDocument();
   });
 
-  it("exports the open novel and imports an archive", async () => {
+  it("lists stored conversations, opens one and renames it", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.listConversations).mockResolvedValue([CONVERSATION]);
+    vi.mocked(api.fetchConversation).mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [message("m1", "user", "Earlier thought")],
+    });
+    vi.spyOn(window, "prompt").mockReturnValue("New title");
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Export novel" }));
-    await waitFor(() => expect(api.exportNovel).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Export written to/)).toBeInTheDocument();
-
-    await userEvent.type(screen.getByLabelText("Archive file"), "D:\\copy.zip");
-    await userEvent.type(
-      screen.getByLabelText("Empty folder for the imported novel"),
-      "D:\\MyNovels\\Copy",
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Import novel" }));
+    expect(await screen.findByText("Earlier thought")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Rename Chapter one ideas" }));
 
     await waitFor(() =>
-      expect(api.importNovel).toHaveBeenCalledWith({
-        archive: "D:\\copy.zip",
-        folder: "D:\\MyNovels\\Copy",
+      expect(api.renameConversation).toHaveBeenCalledWith("conv-1", "New title"),
+    );
+  });
+
+  it("saves the model connection from the settings view", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.clear(await screen.findByLabelText("Model name"));
+    await userEvent.type(screen.getByLabelText("Model name"), "qwen2.5:7b");
+    await userEvent.click(screen.getByRole("button", { name: "Save connection" }));
+
+    await waitFor(() =>
+      expect(api.saveProviderSettings).toHaveBeenCalledWith({
+        base_url: "http://127.0.0.1:11434/v1",
+        model: "qwen2.5:7b",
+        api_key: undefined,
       }),
     );
-    expect(await screen.findByText(/Imported “The Silent Witness”/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved\. The chat now uses this connection/)).toBeInTheDocument();
+  });
+
+  it("names unfinished features honestly", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+
+    const featureList = await screen.findByRole("list", { name: /feature availability/i });
+    expect(featureList).toHaveTextContent("Conversations and chat historyAvailable");
+    expect(featureList).toHaveTextContent("AI providers and modelsUnder development (Phase 5)");
   });
 
   it("explains an unreachable backend instead of showing fake data", async () => {

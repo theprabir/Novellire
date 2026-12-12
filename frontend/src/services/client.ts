@@ -288,3 +288,229 @@ export function importNovel(options: { archive: string; folder: string }): Promi
     body: { archive: options.archive.trim(), folder: options.folder.trim() },
   });
 }
+
+// -- chat ---------------------------------------------------------------------
+
+export interface AttachmentSummary {
+  attachment_id: string;
+  filename: string;
+  size_bytes: number;
+  mime_type: string | null;
+  created_at: string;
+}
+
+export interface ChatMessage {
+  message_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  created_at: string;
+  attachments: AttachmentSummary[];
+}
+
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  is_archived: boolean;
+}
+
+export interface ConversationDetail {
+  conversation: ConversationSummary;
+  messages: ChatMessage[];
+}
+
+export type ChatEvent =
+  | { type: "user"; message: ChatMessage }
+  | { type: "delta"; text: string }
+  | { type: "done"; message: ChatMessage }
+  | { type: "error"; message: string };
+
+export async function listConversations(includeArchived = false): Promise<ConversationSummary[]> {
+  const suffix = includeArchived ? "?include_archived=true" : "";
+  const response = await request<{ conversations: ConversationSummary[] }>(
+    `/chat/conversations${suffix}`,
+  );
+  return response.conversations;
+}
+
+export function createConversation(title?: string): Promise<ConversationSummary> {
+  return request<ConversationSummary>("/chat/conversations", {
+    method: "POST",
+    body: title ? { title } : {},
+  });
+}
+
+export function fetchConversation(conversationId: string): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/chat/conversations/${encodeURIComponent(conversationId)}`);
+}
+
+export function renameConversation(
+  conversationId: string,
+  title: string,
+): Promise<ConversationSummary> {
+  return request<ConversationSummary>(`/chat/conversations/${encodeURIComponent(conversationId)}`, {
+    method: "PATCH",
+    body: { title },
+  });
+}
+
+export function deleteConversation(conversationId: string): Promise<void> {
+  return requestEmpty(`/chat/conversations/${encodeURIComponent(conversationId)}`, {
+    method: "DELETE",
+  });
+}
+
+function readErrorPayload(payload: unknown): { message: string; code: string } {
+  return extractErrorMessage(payload);
+}
+
+export async function uploadAttachment(
+  file: File,
+  conversationId: string | null,
+): Promise<AttachmentSummary> {
+  const body = new FormData();
+  body.append("file", file);
+  if (conversationId) body.append("conversation_id", conversationId);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/chat/attachments`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      body,
+    });
+  } catch {
+    throw new ApiProblem(
+      "Cannot reach Novellire. Check that it is still running in the terminal.",
+      "network_error",
+    );
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const problem = readErrorPayload(payload);
+    throw new ApiProblem(problem.message, problem.code, response.status);
+  }
+  return payload as AttachmentSummary;
+}
+
+/**
+ * Send a message and read the assistant answer as it arrives.
+ *
+ * The backend answers with server-sent events: one event per saved message,
+ * one per piece of text, and one when the answer is complete.
+ */
+export async function* streamAssistantReply(
+  conversationId: string,
+  content: string,
+  attachmentIds: string[],
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE}/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: "POST",
+        headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+        body: JSON.stringify({ content, attachment_ids: attachmentIds }),
+        signal,
+      },
+    );
+  } catch (error) {
+    if (signal?.aborted) return;
+    void error;
+    throw new ApiProblem(
+      "Cannot reach Novellire. Check that it is still running in the terminal.",
+      "network_error",
+    );
+  }
+
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const problem = readErrorPayload(payload);
+    throw new ApiProblem(problem.message, problem.code, response.status);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new ApiProblem("Novellire sent a response that could not be read.", "invalid_response");
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+
+      let name = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) name = line.slice(7).trim();
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      if (!data) continue;
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(data) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      if (name === "user" && parsed["message"]) {
+        yield { type: "user", message: parsed["message"] as ChatMessage };
+      } else if (name === "delta") {
+        yield { type: "delta", text: String(parsed["text"] ?? "") };
+      } else if (name === "done" && parsed["message"]) {
+        yield { type: "done", message: parsed["message"] as ChatMessage };
+      } else if (name === "error") {
+        yield { type: "error", message: String(parsed["message"] ?? "The answer failed.") };
+      }
+    }
+  }
+}
+
+// -- model connection ---------------------------------------------------------
+
+export interface ProviderSettings {
+  base_url: string;
+  model: string;
+  temperature: number;
+  max_output_tokens: number;
+  timeout_seconds: number;
+  has_api_key: boolean;
+  configured: boolean;
+}
+
+export interface ProviderSettingsInput {
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+  temperature?: number;
+  max_output_tokens?: number;
+  timeout_seconds?: number;
+}
+
+export function fetchProviderSettings(): Promise<ProviderSettings> {
+  return request<ProviderSettings>("/settings/provider");
+}
+
+export function saveProviderSettings(input: ProviderSettingsInput): Promise<ProviderSettings> {
+  return request<ProviderSettings>("/settings/provider", { method: "PUT", body: input });
+}
+
+export function testProvider(): Promise<{ reachable: boolean; models: string[] }> {
+  return request<{ reachable: boolean; models: string[] }>("/settings/provider/test", {
+    method: "POST",
+  });
+}

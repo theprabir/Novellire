@@ -141,6 +141,104 @@ class ShutdownResponse(BaseModel):
     stopping: bool = True
 
 
+# -- chat --------------------------------------------------------------------
+
+
+class AttachmentSummary(BaseModel):
+    """A file attached to a message."""
+
+    attachment_id: str
+    filename: str
+    size_bytes: int
+    mime_type: str | None = None
+    created_at: datetime
+
+
+class ChatMessageSummary(BaseModel):
+    """One message in a conversation."""
+
+    message_id: str
+    role: str = Field(description="user, assistant or system.")
+    content: str
+    created_at: datetime
+    attachments: list[AttachmentSummary] = Field(default_factory=list)
+
+
+class ConversationSummary(BaseModel):
+    """A conversation as listed in the sidebar."""
+
+    conversation_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    is_archived: bool = False
+
+
+class ConversationListResponse(BaseModel):
+    """Response of ``GET /api/chat/conversations``."""
+
+    conversations: list[ConversationSummary] = Field(default_factory=list)
+
+
+class ConversationDetailResponse(BaseModel):
+    """Response of ``GET /api/chat/conversations/{id}``."""
+
+    conversation: ConversationSummary
+    messages: list[ChatMessageSummary] = Field(default_factory=list)
+
+
+class ConversationRequest(BaseModel):
+    """Body of ``POST /api/chat/conversations``."""
+
+    title: str | None = Field(default=None, max_length=200)
+
+
+class ConversationUpdateRequest(BaseModel):
+    """Body of ``PATCH /api/chat/conversations/{id}``."""
+
+    title: str | None = Field(default=None, max_length=200)
+    is_archived: bool | None = None
+
+
+class SendMessageRequest(BaseModel):
+    """Body of ``POST /api/chat/conversations/{id}/messages``."""
+
+    content: str = Field(min_length=1, max_length=20000)
+    attachment_ids: list[str] = Field(default_factory=list)
+
+
+class ProviderSettingsResponse(BaseModel):
+    """The saved model connection. The key itself is never returned."""
+
+    base_url: str
+    model: str
+    temperature: float
+    max_output_tokens: int
+    timeout_seconds: float
+    has_api_key: bool
+    configured: bool
+
+
+class ProviderSettingsUpdate(BaseModel):
+    """Body of ``PUT /api/settings/provider``."""
+
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(default="", max_length=200)
+    api_key: str | None = Field(
+        default=None, description="Omit to keep the saved key, or send an empty string to clear it."
+    )
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    max_output_tokens: int = Field(default=2048, ge=1, le=32000)
+    timeout_seconds: float = Field(default=120, ge=5, le=600)
+
+
+class ProviderTestResponse(BaseModel):
+    """Response of ``POST /api/settings/provider/test``."""
+
+    reachable: bool
+    models: list[str] = Field(default_factory=list)
+
+
 # -- backups, export and import ---------------------------------------------
 
 

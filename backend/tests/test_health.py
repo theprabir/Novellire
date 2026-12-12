@@ -61,9 +61,10 @@ def test_info_reports_implementation_status_honestly(client: TestClient) -> None
     assert payload["name"] == "Novellire"
     assert payload["implementation_status"]["health"] == "available"
     assert payload["implementation_status"]["projects"] == "available"
+    assert payload["implementation_status"]["conversations"] == "available"
     # Delivered by later phases and therefore still marked as unavailable.
-    assert payload["implementation_status"]["conversations"] == "under_development"
     assert payload["implementation_status"]["providers"] == "under_development"
+    assert payload["implementation_status"]["workflows"] == "under_development"
 
 
 def test_unknown_api_route_returns_structured_error(client: TestClient) -> None:

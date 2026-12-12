@@ -27,6 +27,74 @@ Rules:
 
 ---
 
+## [0.4.0] — Phase 4: Chat interface
+
+An author can now hold conversations with an AI model inside the open novel. Conversations,
+messages and attachments are stored in the novel's database and come back when the folder is
+reopened. The answer streams into the interface as it arrives. Phase 4 is complete.
+
+### Added — Backend (`backend/`)
+
+- Chat service (`app/chat/service.py`): conversations, messages, attachments owned by a message,
+  a title taken from the first message, and a prompt built from the novel title plus the last 20
+  messages. Nothing else leaves the project.
+- Model link (`app/chat/providers.py`): one OpenAI-compatible connection that works with local
+  servers (Ollama, LM Studio) and cloud providers (OpenAI, OpenRouter). Answers stream. Errors are
+  plain language: missing key, usage limit, unknown model, unreachable server.
+- Chat routes (`app/api/routes/chat.py`): list, create, read, rename, archive and delete
+  conversations; send a message and receive the answer as server-sent events; upload and download
+  text attachments. A text attachment is capped at 2 MB and 60,000 read characters.
+- Model connection settings (`/api/settings/provider` and `/test`): read, save and test the
+  connection. The key is never returned and is stored in the application data folder, never in a
+  novel folder.
+- `/api/info` now reports `conversations` as available. Provider management stays under
+  development (Phase 5).
+
+### Added — Frontend (`frontend/`)
+
+- Chat workspace (`src/ui/chat-view.tsx`): streamed answers, Markdown rendering, Enter to send,
+  Shift+Enter for a new line, text attachments, an empty state with example prompts, and an error
+  banner that links to Settings. A message is kept when no model is connected.
+- Project sidebar (`src/ui/conversation-sidebar.tsx`): novel name, new conversation, search by
+  title, conversation list with rename and delete, and the project and settings views.
+- Contextual panel (`src/ui/context-panel.tsx`): novel facts, the current conversation and the
+  novel folders. One button hides it.
+- Settings view (`src/ui/settings-view.tsx`): connection address, model name, optional key, and a
+  test button that lists the models the address offers.
+- The Phase 3 panels now live in the “Project and backups” view.
+- `react-markdown` added for safe Markdown rendering (raw HTML is not rendered).
+
+### Changed
+
+- Version bumped to `0.4.0` in `backend/pyproject.toml`, `backend/app/__init__.py`,
+  `frontend/package.json` and `frontend/package-lock.json`.
+
+### Fixed
+
+- `frontend/package.json` listed `@testing-library/user-web`, a package that does not exist. It is
+  now `@testing-library/user-event`, so `npm install` works again.
+
+### Tested
+
+- 151 backend tests pass, 1 skipped (POSIX permission bits do not apply on Windows); `ruff` clean.
+- New backend tests: start and list a conversation, streamed answer with both messages saved, a
+  title from the first message, messages restored after a restart, rename, archive and delete, an
+  unknown conversation, the message kept when no model is connected, a text attachment sent to the
+  model, refusal of a PDF, a key that is never returned, and the connection test.
+- 24 frontend tests pass; `tsc --noEmit`, ESLint and the production build are clean.
+- Not tested against a real model: no model server or provider key is available in this
+  environment, so the tests use a stand-in model function.
+
+### Not yet available
+
+- Native provider screens, per-agent model assignment, free-only mode, spending limits and usage
+  tracking (Phase 5).
+- PDF and Word attachments: the interface refuses them with a plain reason.
+- Story Bible, workflows, chapter production, editorial system, narrative memory and manuscript
+  export (Phases 6–12), and the Windows installer (Phase 13).
+
+---
+
 ## [0.3.2] — Phase 3 interface: Novel workspace, backups, export and import
 
 An author can now do all Phase 3 work in the interface, without touching the API. The interface
