@@ -37,6 +37,9 @@ $RECYCLE.BIN/
 *.swp
 *~
 
+# --- Agent ----------------------------------------------------------------
+.freebuff/
+
 # --- Python ----------------------------------------------------------------
 __pycache__/
 *.py[cod]
@@ -57,6 +60,9 @@ env/
 ENV/
 *.log
 *.sqlite3
+*.db
+*.db-wal
+*.db-shm
 *.db-journal
 
 # --- Node / frontend --------------------------------------------------------
@@ -85,12 +91,15 @@ credentials.*
 # Application-level user data lives outside the repository, but guard against
 # accidentally pointing dev configuration at the repo root.
 .novellire/
+# Files attached in the desktop chat client (screenshots, documents).
+.cloud-attachments/
 *.novellire-backup
 backups/
 exports/
 .local-samples/
 
 # --- Test and tooling output ------------------------------------------------
+/test_output.txt
 playwright-report/
 test-results/
 coverage/

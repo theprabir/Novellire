@@ -25,10 +25,9 @@ from app.core.logging import get_logger
 router = APIRouter(tags=["system"])
 logger = get_logger("api.system")
 
-#: Features that are not yet implemented are reported honestly so the
-#: interface never presents missing functionality as available. This mapping
+#: Features that are not yet implemented are reported honestly so the interface never presents missing functionality as available. This mapping
 #: is updated by the phase that actually delivers each feature.
-_IMPLEMENTATION_STATUS: dict[str, Literal["available", "under_development"]] = {
+_IMPLEMENTATION_STATUS: dict[str, str] = {
     "health": "available",
     "application_info": "available",
     "projects": "available",
@@ -37,6 +36,8 @@ _IMPLEMENTATION_STATUS: dict[str, Literal["available", "under_development"]] = {
     "providers": "under_development",
     "workflows": "under_development",
     "manuscript_export": "under_development",
+    "backup": "under_development",
+    "import_export": "under_development",
 }
 
 #: How long the server waits before stopping, so the response can be sent.
@@ -113,16 +114,7 @@ def system_status(settings: SettingsDep, runtime: RuntimeDep) -> ApplicationSyst
     )
 
 
-@router.post(
-    "/system/shutdown",
-    response_model=ShutdownResponse,
-    summary="Stop Novellire",
-    description=(
-        "Asks this Novellire instance to stop. The request must come from the "
-        "Novellire window itself (launch token) or from a local tool such as the "
-        "novellire command."
-    ),
-)
+@router.post("/system/shutdown", response_model=ShutdownResponse, summary="Stop Novellire")
 def shutdown(runtime: RuntimeDep) -> ShutdownResponse:
     """Stop the backend and release the open novel's lock."""
 

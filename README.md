@@ -1,30 +1,22 @@
 # Novellire
 
-**Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer
-into a complete publishing house: a conversational writing team of AI agents that helps you plan,
-develop, outline, write, review and export a full novel — while *you* remain the creative director and
-approve every important decision.
+**Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 2 of 13 complete — Folder workspaces. Current version `0.2.0`.**
-> The `novellire` command now runs from a novel folder, detects/creates/opens the project, starts
-> the backend and opens the interface. The folder is the workspace — everything lives there.
-> Conversations and AI features are **not available yet** and the interface says so explicitly.
+> **Status: Phase 3 of 13 in progress — Project database. Current version `0.3.0`.**
+> The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each project now gets its own SQLite database.
+> Backups, import/export, conversations and AI features are **not available yet**, and the interface says so explicitly.
 
 ---
 
 ## Why Novellire?
 
-Large language models can write prose. Writing a *novel* needs something else: persistent story
-memory, continuity, plot architecture, mystery logic, character knowledge and a human who decides.
+Large language models can write prose. Writing a *novel* needs something else: persistent story memory, continuity, plot architecture, mystery logic, character knowledge and a human who decides.
 
 Novellire is designed around three ideas:
 
-1. **The author is the creative director.** AI suggestions never become story canon by themselves.
-   Chapter outlines and chapters require explicit approval.
-2. **The story lives in your folder.** A novel project is a normal folder you own, with human-readable
-   files and a structured database. No account, no cloud dependency, no service that can disappear.
-3. **Provider independence.** Cloud or local AI providers are configured and can be switched at any
-   time. Local-only operation is possible; paying for an API is never required by the application.
+1. **The author is the creative director.** AI suggestions never become story canon by themselves. Chapter outlines and chapters require explicit approval.
+2. **The story lives in your folder.** A novel project is a normal folder you own, with human-readable files and a structured database. No account, no cloud dependency, no service that can disappear.
+3. **Provider independence.** Cloud or local AI providers are configured and can be switched at any time. Local-only operation is possible; paying for an API is never required by the application.
 
 ## Features
 
@@ -36,7 +28,8 @@ Novellire is designed around three ideas:
 | Configuration, structured logging, user-facing error messages | ✅ Phase 1 |
 | Automated backend + frontend tests | ✅ Phase 1 |
 | Folder-based `novellire` command and project workspaces | ✅ Phase 2 |
-| Project persistence (SQLite), backups, import/export | ⏳ Phase 3 |
+| Project database (SQLite) created and restored per project | ✅ Phase 3 |
+| Backups, restore and import/export | ⏳ Phase 3 (remaining) |
 | ChatGPT-style conversations | ⏳ Phase 4 |
 | AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
 | Creative development workflows | ⏳ Phase 6 |
@@ -48,13 +41,11 @@ Novellire is designed around three ideas:
 | Manuscript export (DOCX) | ⏳ Phase 12 |
 | Windows installer and distribution | ⏳ Phase 13 |
 
-The full roadmap, architecture and mandatory requirements are defined in the project specification
-(`AGENTS.md`, kept locally and intentionally not committed to Git).
+The full roadmap, architecture and mandatory requirements are defined in the project specification (`AGENTS.md`, kept locally and intentionally not committed to Git).
 
 ## Installation
 
-The one-command Windows installer is delivered in **Phase 13**. Until then, Novellire runs from the
-repository, using its own isolated Python virtual environment and local Node.js packages.
+The one-command Windows installer is delivered in **Phase 13**. Until then, Novellire runs from the repository, using its own isolated Python virtual environment and local Node.js packages.
 
 **Requirements (development only):** Windows 11, Python 3.11+, Node.js 22.12+ (Node 24 recommended).
 
@@ -95,8 +86,7 @@ cd frontend
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The page shows the live status of the backend — if the backend is not
-running, the interface explains exactly that instead of pretending everything is fine.
+Open <http://127.0.0.1:5173>. The page shows the live status of the backend — if the backend is not running, the interface explains exactly that instead of pretending everything is fine.
 
 The API is documented at <http://127.0.0.1:8000/api/docs> while running in development mode.
 
@@ -114,13 +104,11 @@ The backend reads optional environment variables (or a `.env` file inside `backe
 | `NOVELLIRE_FRONTEND_DIR` | unset | Serve a built frontend from the backend. |
 | `NOVELLIRE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Development frontend origins. |
 
-`NOVELLIRE_API_TARGET` (default `http://127.0.0.1:8000`) tells the Vite development server where to
-proxy `/api` requests.
+`NOVELLIRE_API_TARGET` (default `http://127.0.0.1:8000`) tells the Vite development server where to proxy `/api` requests.
 
 ## Project folders
 
-A Novellire novel is an ordinary folder. The `novellire` command treats the folder you run it
-from as the active novel and stores everything inside it:
+A Novellire novel is an ordinary folder. The `novellire` command treats the folder you run it from as the active novel and stores everything inside it:
 
 ```text
 TheSilentWitness/
@@ -134,8 +122,7 @@ TheSilentWitness/
 └── Attachments/       # files you attach to conversations
 ```
 
-Novel folders are **never** created inside this repository, and the application installation is kept
-separate from novel data, so updating or uninstalling Novellire never touches your novels.
+Novel folders are **never** created inside this repository, and the application installation is kept separate from novel data, so updating or uninstalling Novellire never touches your novels.
 
 ## Development
 
@@ -156,19 +143,13 @@ Documentation lives in [`docs/`](docs/):
 
 ## Contributing
 
-**Anyone is welcome to contribute** — code, tests, design, documentation, bug reports or ideas. Start
-with [`CONTRIBUTING.md`](CONTRIBUTING.md): it covers the development setup, the quality gates every
-change must pass, coding and commit standards, security reporting and the project principles no
-change may break.
+**Anyone is welcome to contribute** — code, tests, design, documentation, bug reports or ideas. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md): it covers the development setup, the quality gates every change must pass, coding and commit standards, security reporting and the project principles no change may break.
 
 ## Repository rules
 
-- **No automated Git operations.** This repository is never committed or pushed by tooling; all
-  version-control actions belong to the author.
-- `AGENTS.md` (the internal build specification) is intentionally excluded from Git via
-  `.gitignore`.
-- Nothing generated (virtual environments, `node_modules`, builds, logs, secrets, novel projects)
-  is ever committed.
+- **No automated Git operations.** This repository is never committed or pushed by tooling; all version-control actions belong to the author.
+- `AGENTS.md` (the internal build specification) is intentionally excluded from Git via `.gitignore`.
+- Nothing generated (virtual environments, `node_modules`, builds, logs, secrets, novel projects) is ever committed.
 
 ## Licence
 
@@ -176,6 +157,4 @@ MIT License © 2026 Prabir Kumar Das — see [LICENSE](LICENSE).
 
 ## Changelog and versioning
 
-See [CHANGELOG.md](CHANGELOG.md) — one titled entry per version, newest first. Versions are
-`0.<phase>.<patch>`: the middle number is the completed development phase, the last number is a
-minor change within it, and the leading `0` becomes `1` once Novellire is production-ready.
+See [CHANGELOG.md](CHANGELOG.md) — one titled entry per version, newest first. Versions are `0.<phase>.<patch>`: the middle number is the completed development phase, the last number is a minor change within it, and the leading `0` becomes `1` once Novellire is production-ready.

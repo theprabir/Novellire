@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "novellire"
 # Versioning: 0.<completed development phase>.<patch within that phase>.
 # Keep in sync with app/__init__.py, frontend/package.json and CHANGELOG.md.
-version = "0.1.0"
+version = "0.3.0"
 description = "Novellire - local-first AI-powered novel-writing studio."
 readme = "../README.md"
 requires-python = ">=3.11"
@@ -44,6 +44,7 @@ include = ["app*"]
 minversion = "8.0"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+
 markers = [
     "integration: tests that touch the real file system or network ports",
 ]
@@ -55,6 +56,9 @@ src = ["app", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
 
 [tool.mypy]
 python_version = "3.11"

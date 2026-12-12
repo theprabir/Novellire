@@ -27,6 +27,52 @@ Rules:
 
 ---
 
+## [0.3.0] — Phase 3 in progress: Project database
+
+Every novel folder now gets its own SQLite database at `.novellire/project.db`. The database and its
+tables are created automatically when a project is initialised. Opening the same project again uses
+the same database. Backups and import/export are not finished yet and are reported as under
+development.
+
+### Added — Backend (`backend/`)
+
+- SQLite database layer (`app/database/session.py`): `init_database()`, `get_database_path()`,
+  `database_exists()`, a cached engine per project, WAL mode, foreign keys and a busy timeout.
+  `close_project_database()` releases the database file when a project closes.
+- Project schema (`app/database/models.py`): 22 SQLModel tables for projects, conversations,
+  messages, attachments, characters, relationships, locations, world rules, story facts, plot
+  points, chapter outlines, chapters, chapter drafts, timeline entries, clues, character knowledge,
+  workflow runs, audit reports, research sources, research notes, export jobs and backup records.
+- Alembic migrations (`backend/migrations/`): a versioned initial schema. `alembic upgrade head`
+  builds the database in an empty folder.
+- Automatic database creation: `ProjectManager.initialise()` calls `init_database()`, so
+  `.novellire/project.db` exists as soon as the project is created.
+
+### Changed — Backend
+
+- `ProjectManager.close()` closes the project database before it releases the lock, so a project
+  folder can be renamed or moved on Windows.
+- Alembic `env.py` corrected, and the initial migration now skips indexes that `create_all()`
+  already created.
+- Version bumped to `0.3.0` in `backend/pyproject.toml`, `backend/app/__init__.py` and
+  `frontend/package.json`.
+
+### Tested
+
+- 130 backend tests pass, 1 skipped (POSIX permission bits do not apply on Windows).
+- Verified: initialising a project creates `.novellire/project.db` with all 22 tables; a project
+  keeps its ID after the folder is renamed; `alembic upgrade head` runs on an empty database.
+
+### Not yet available
+
+- Backups, restore and import/export (remaining Phase 3 work). `/api/info` reports `backup` and
+  `import_export` as `under_development`.
+- Conversations, AI providers, workflows, Story Bible, plot architecture, chapter production,
+  editorial system, narrative memory and manuscript export (Phases 4–12).
+- Windows installer and distribution (Phase 13).
+
+---
+
 ## [0.2.0] — Phase 2: Folder-based workspaces and the `novellire` command
 
 The `novellire` command is now the primary way to work on a novel. Running it inside a folder
