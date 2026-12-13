@@ -544,7 +544,7 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
               onRetry={() => void workflow.retry()}
               onCancel={() => void workflow.cancel()}
             >
-              {run.status === "completed" && !bible ? (
+              {run.status === "completed" ? (
                 <div className="panel__actions">
                   <button
                     type="button"
