@@ -9,17 +9,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 import {
-  ApiProblem,
+  describeError,
   fetchProviderSettings,
   saveProviderSettings,
   testProvider,
   type ProviderSettings,
 } from "../services/client.ts";
 import { Panel } from "./panel.tsx";
-
-function describe(error: unknown): string {
-  return error instanceof ApiProblem ? error.message : "Novellire could not complete that request.";
-}
 
 export function SettingsView() {
   const [saved, setSaved] = useState<ProviderSettings | null>(null);
@@ -42,7 +38,7 @@ export function SettingsView() {
         setModel(result.model);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setProblem(describe(error));
+        if (!cancelled) setProblem(describeError(error));
       });
     return () => {
       cancelled = true;
@@ -65,7 +61,27 @@ export function SettingsView() {
       setApiKey("");
       setMessage("Saved. The chat now uses this connection.");
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClearKey() {
+    if (!baseUrl.trim()) {
+      setProblem("Set the connection address first.");
+      return;
+    }
+    setSaving(true);
+    setProblem(null);
+    setMessage(null);
+    try {
+      const result = await saveProviderSettings({ base_url: baseUrl, model, api_key: "" });
+      setSaved(result);
+      setApiKey("");
+      setMessage("The saved API key was removed from this computer.");
+    } catch (error) {
+      setProblem(describeError(error));
     } finally {
       setSaving(false);
     }
@@ -85,7 +101,7 @@ export function SettingsView() {
           : "Connection works, but the address did not list any models. Type the model name yourself.",
       );
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
     } finally {
       setTesting(false);
     }
@@ -161,6 +177,18 @@ export function SettingsView() {
             A local model needs no key and no payment. The key is never shown again, never written to
             a novel folder and never put in an export.
           </p>
+          {saved?.has_api_key ? (
+            <button
+              type="button"
+              className="button button--small"
+              onClick={() => void handleClearKey()}
+              disabled={saving}
+            >
+              Remove saved key
+            </button>
+          ) : (
+            <p className="field__hint">No key is saved on this computer.</p>
+          )}
         </div>
 
         <div className="panel__actions">

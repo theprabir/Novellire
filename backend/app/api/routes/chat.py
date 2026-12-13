@@ -6,6 +6,7 @@ server-sent events so the interface can show the text as it arrives.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import date, datetime
@@ -27,10 +28,17 @@ from app.api.schemas import (
     ProviderSettingsUpdate,
     ProviderTestResponse,
     SendMessageRequest,
+    StopAnswerResponse,
 )
 from app.chat import providers, service
 
 router = APIRouter(tags=["chat"])
+
+#: The answer being written, one per conversation, so it can be stopped.
+_running: dict[str, asyncio.Event] = {}
+
+
+
 
 
 def _conversation(summary: dict) -> ConversationSummary:
@@ -151,22 +159,45 @@ async def send_message(
 
     root = project.layout.root
     config = providers.load_provider(settings.data_dir)
+    stop = asyncio.Event()
+    _running[conversation_id] = stop
 
     async def events() -> AsyncIterator[str]:
-        async for event in service.reply_stream(
-            root,
-            conversation_id,
-            payload.content,
-            payload.attachment_ids,
-            config,
-        ):
-            yield _server_event(event)
+        try:
+            async for event in service.reply_stream(
+                root,
+                conversation_id,
+                payload.content,
+                payload.attachment_ids,
+                config,
+                stop,
+            ):
+                yield _server_event(event)
+        finally:
+            if _running.get(conversation_id) is stop:
+                _running.pop(conversation_id, None)
 
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post(
+    "/chat/conversations/{conversation_id}/stop",
+    response_model=StopAnswerResponse,
+    summary="Stop a running answer",
+)
+async def stop_answer(project: OpenProjectDep, conversation_id: str) -> StopAnswerResponse:
+    """Ask the running answer to stop. The text received so far is kept."""
+
+    service.require_conversation(project.layout.root, conversation_id)
+    stop = _running.get(conversation_id)
+    if stop is None:
+        return StopAnswerResponse(stopping=False)
+    stop.set()
+    return StopAnswerResponse(stopping=True)
 
 
 # -- attachments --------------------------------------------------------------

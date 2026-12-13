@@ -8,9 +8,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 import {
-  ApiProblem,
   createConversation,
   deleteConversation,
+  describeError,
   listConversations,
   renameConversation,
   type ConversationSummary,
@@ -24,10 +24,6 @@ export interface ConversationList {
   create: () => Promise<ConversationSummary | null>;
   rename: (conversationId: string, title: string) => Promise<void>;
   remove: (conversationId: string) => Promise<void>;
-}
-
-function describe(error: unknown): string {
-  return error instanceof ApiProblem ? error.message : "Novellire could not load your conversations.";
 }
 
 export function useConversations(projectId: string | null): ConversationList {
@@ -44,7 +40,7 @@ export function useConversations(projectId: string | null): ConversationList {
       setItems(await listConversations());
       setProblem(null);
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
     } finally {
       setLoading(false);
     }
@@ -62,7 +58,7 @@ export function useConversations(projectId: string | null): ConversationList {
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) setProblem(describe(error));
+        if (!cancelled) setProblem(describeError(error));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -79,7 +75,7 @@ export function useConversations(projectId: string | null): ConversationList {
       setProblem(null);
       return created;
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
       return null;
     }
   }, []);
@@ -92,7 +88,7 @@ export function useConversations(projectId: string | null): ConversationList {
       );
       setProblem(null);
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
     }
   }, []);
 
@@ -102,7 +98,7 @@ export function useConversations(projectId: string | null): ConversationList {
       setItems((current) => current.filter((item) => item.conversation_id !== conversationId));
       setProblem(null);
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
     }
   }, []);
 

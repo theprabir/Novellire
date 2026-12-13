@@ -35,7 +35,7 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Configuration | pydantic-settings | Phase 1 ✅ |
 | Logging | `logging` + rotating files | Phase 1 ✅ |
 | Persistence | SQLite (SQLAlchemy/SQLModel) | Phase 3 ✅ |
-| Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events | Phase 4 ✅ |
+| Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events and stoppable | Phase 4 ✅ |
 | Model link | One OpenAI-compatible connection (Ollama, LM Studio, OpenAI, OpenRouter) | Phase 4 ✅ |
 | Workflows | LangGraph-style stateful graph, checkpoints in SQLite | Phases 6-10 |
 | AI providers | Full provider abstraction (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | Phase 5 |

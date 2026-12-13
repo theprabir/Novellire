@@ -194,6 +194,11 @@ async function requestEmpty(path: string, options: RequestOptions = {}): Promise
   }
 }
 
+/** Turn any failure into a sentence the author can read. */
+export function describeError(error: unknown): string {
+  return error instanceof ApiProblem ? error.message : "Novellire could not complete that request.";
+}
+
 function extractErrorMessage(payload: unknown): { message: string; code: string } {
   if (
     payload &&
@@ -324,6 +329,7 @@ export type ChatEvent =
   | { type: "user"; message: ChatMessage }
   | { type: "delta"; text: string }
   | { type: "done"; message: ChatMessage }
+  | { type: "stopped"; message: ChatMessage | null }
   | { type: "error"; message: string };
 
 export async function listConversations(includeArchived = false): Promise<ConversationSummary[]> {
@@ -361,10 +367,6 @@ export function deleteConversation(conversationId: string): Promise<void> {
   });
 }
 
-function readErrorPayload(payload: unknown): { message: string; code: string } {
-  return extractErrorMessage(payload);
-}
-
 export async function uploadAttachment(
   file: File,
   conversationId: string | null,
@@ -389,7 +391,7 @@ export async function uploadAttachment(
 
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const problem = readErrorPayload(payload);
+    const problem = extractErrorMessage(payload);
     throw new ApiProblem(problem.message, problem.code, response.status);
   }
   return payload as AttachmentSummary;
@@ -429,7 +431,7 @@ export async function* streamAssistantReply(
 
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    const problem = readErrorPayload(payload);
+    const problem = extractErrorMessage(payload);
     throw new ApiProblem(problem.message, problem.code, response.status);
   }
 
@@ -473,11 +475,24 @@ export async function* streamAssistantReply(
         yield { type: "delta", text: String(parsed["text"] ?? "") };
       } else if (name === "done" && parsed["message"]) {
         yield { type: "done", message: parsed["message"] as ChatMessage };
+      } else if (name === "stopped") {
+        yield {
+          type: "stopped",
+          message: (parsed["message"] as ChatMessage | undefined) ?? null,
+        };
       } else if (name === "error") {
         yield { type: "error", message: String(parsed["message"] ?? "The answer failed.") };
       }
     }
   }
+}
+
+/** Ask the backend to stop the answer that is running in this conversation. */
+export function stopAnswer(conversationId: string): Promise<{ stopping: boolean }> {
+  return request<{ stopping: boolean }>(
+    `/chat/conversations/${encodeURIComponent(conversationId)}/stop`,
+    { method: "POST" },
+  );
 }
 
 // -- model connection ---------------------------------------------------------

@@ -8,8 +8,9 @@ attached files — nothing else leaves the project.
 
 from __future__ import annotations
 
-import shutil
+import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -108,7 +109,7 @@ def _project_id(root: Path) -> str:
     return ProjectLayout(root=root).require_marker().project_id
 
 
-def _require_conversation(root: Path, conversation_id: str) -> Conversation:
+def require_conversation(root: Path, conversation_id: str) -> Conversation:
     project_id = _project_id(root)
     with session_scope(root) as session:
         conversation = session.get(Conversation, conversation_id)
@@ -141,7 +142,7 @@ def create_conversation(root: Path, title: str | None = None) -> dict[str, Any]:
 
 
 def get_conversation(root: Path, conversation_id: str, *, limit: int = 200) -> dict[str, Any]:
-    conversation = _require_conversation(root, conversation_id)
+    conversation = require_conversation(root, conversation_id)
     messages = list_messages(root, conversation_id, limit=limit)
     return {**_conversation_dict(conversation), "messages": messages}
 
@@ -153,7 +154,7 @@ def update_conversation(
     title: str | None = None,
     is_archived: bool | None = None,
 ) -> dict[str, Any]:
-    _require_conversation(root, conversation_id)
+    require_conversation(root, conversation_id)
     with session_scope(root) as session:
         conversation = session.get(Conversation, conversation_id)
         assert conversation is not None
@@ -171,7 +172,7 @@ def update_conversation(
 
 
 def delete_conversation(root: Path, conversation_id: str) -> None:
-    _require_conversation(root, conversation_id)
+    require_conversation(root, conversation_id)
     with session_scope(root) as session:
         attachments = session.scalars(
             select(Attachment).where(Attachment.conversation_id == conversation_id)
@@ -215,7 +216,7 @@ def add_message(
     *,
     attachment_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    _require_conversation(root, conversation_id)
+    require_conversation(root, conversation_id)
     clean = content.strip()
     with session_scope(root) as session:
         message = Message(conversation_id=conversation_id, role=role, content=clean)
@@ -263,7 +264,7 @@ def save_attachment(
         )
 
     if conversation_id:
-        _require_conversation(root, conversation_id)
+        require_conversation(root, conversation_id)
 
     destination_dir = root / ATTACHMENT_DIR
     destination_dir.mkdir(parents=True, exist_ok=True)
@@ -357,18 +358,33 @@ def build_prompt(root: Path, conversation_id: str) -> list[dict[str, str]]:
     return prompt
 
 
+def _store_partial(root: Path, conversation_id: str, parts: list[str]) -> dict[str, Any] | None:
+    """Save the text received so far when an answer is stopped or cut off."""
+
+    answer = "".join(parts).strip()
+    if not answer:
+        return None
+    try:
+        return add_message(root, conversation_id, "assistant", answer)
+    except NovellireError as exc:
+        logger.warning("The partial answer could not be saved: %s", exc.message)
+        return None
+
+
 async def reply_stream(
     root: Path,
     conversation_id: str,
     content: str,
     attachment_ids: list[str],
     config: providers.ProviderConfig,
-) -> Any:
+    stop: asyncio.Event | None = None,
+) -> AsyncIterator[dict[str, Any]]:
     """Answer one user message and stream the reply.
 
     Yields plain event dictionaries; the route turns them into server-sent
     events. The user message is stored before the model is called, so it is
-    never lost when the model fails.
+    never lost when the model fails. When the author stops the answer, the text
+    received so far is stored and sent back as a ``stopped`` event.
     """
 
     user_message = add_message(
@@ -388,12 +404,34 @@ async def reply_stream(
 
     prompt = build_prompt(root, conversation_id)
     parts: list[str] = []
+    stopped = False
     try:
         async for delta in providers.stream_completion(config, prompt):
+            if stop is not None and stop.is_set():
+                stopped = True
+                break
             parts.append(delta)
             yield {"event": "delta", "data": {"text": delta}}
     except NovellireError as exc:
         yield {"event": "error", "data": {"message": exc.message}}
+    except (asyncio.CancelledError, GeneratorExit):
+        # The window closed or the request was aborted: keep what arrived.
+        _store_partial(root, conversation_id, parts)
+        raise
+
+    if stopped:
+        message = _store_partial(root, conversation_id, parts)
+        if message is None:
+            yield {
+                "event": "error",
+                "data": {
+                    "message": "The answer was stopped before any text arrived. "
+                    "Your message is saved."
+                },
+            }
+            return
+        yield {"event": "stopped", "data": {"message": message}}
+        return
 
     answer = "".join(parts).strip()
     if not answer:
@@ -420,12 +458,6 @@ def attachment_path(root: Path, attachment_id: str) -> tuple[Path, str] | None:
         return root / item.storage_path, item.filename
 
 
-def clear_attachment_folder(root: Path) -> None:
-    """Remove stored attachment files (used by tests and cleanup)."""
-
-    shutil.rmtree(root / ATTACHMENT_DIR, ignore_errors=True)
-
-
 __all__ = [
     "ATTACHMENT_DIR",
     "AttachmentError",
@@ -434,7 +466,6 @@ __all__ = [
     "attachment_path",
     "attachment_text",
     "build_prompt",
-    "clear_attachment_folder",
     "create_conversation",
     "delete_conversation",
     "get_conversation",

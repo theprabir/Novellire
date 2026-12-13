@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "novellire"
 # Versioning: 0.<completed development phase>.<patch within that phase>.
 # Keep in sync with app/__init__.py, frontend/package.json and CHANGELOG.md.
-version = "0.4.0"
+version = "0.4.1"
 description = "Novellire - local-first AI-powered novel-writing studio."
 readme = "../README.md"
 requires-python = ">=3.11"

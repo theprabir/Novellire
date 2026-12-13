@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
-from app.chat import providers
+from app.chat import providers, service
 from app.context import AppRuntime, launch_folder_for
 from app.core.config import AppSettings
 from app.main import create_app
@@ -275,6 +276,88 @@ def test_the_model_connection_never_returns_the_key(
     stored = (tmp_data_dir / providers.PROVIDER_FILE).read_text(encoding="utf-8")
     assert "qwen2.5" not in stored
     assert "llama3.1:8b" in stored
+
+    # An empty key removes the saved one.
+    cleared = app_client.put(
+        "/api/settings/provider",
+        json={
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "llama3.1:8b",
+            "api_key": "",
+        },
+    )
+    assert cleared.json()["has_api_key"] is False
+    assert app_client.get("/api/settings/provider").json()["has_api_key"] is False
+    assert "secret-value" not in (tmp_data_dir / providers.PROVIDER_FILE).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_stopping_an_answer_keeps_the_text_it_received(
+    app_client: TestClient,
+    launch_folder: Path,
+    configured: AppSettings,
+    fake_model: list,
+) -> None:
+    conversation_id = start_conversation(app_client)
+    config = providers.load_provider(configured.data_dir)
+
+    async def run() -> list[dict]:
+        stop = asyncio.Event()
+        stream = service.reply_stream(
+            launch_folder, conversation_id, "Tell me more.", [], config, stop
+        )
+        assert (await stream.__anext__())["event"] == "user"
+        assert (await stream.__anext__())["event"] == "delta"
+        stop.set()
+        rest = [event async for event in stream]
+        await stream.aclose()
+        return rest
+
+    rest = asyncio.run(run())
+
+    assert [event["event"] for event in rest] == ["stopped"]
+    # The saved text is trimmed, like every other stored message.
+    assert rest[0]["data"]["message"]["content"] == "A"
+
+    detail = app_client.get(f"/api/chat/conversations/{conversation_id}").json()
+    assert [(item["role"], item["content"]) for item in detail["messages"]] == [
+        ("user", "Tell me more."),
+        ("assistant", "A"),
+    ]
+
+
+def test_an_aborted_answer_keeps_the_text_it_received(
+    app_client: TestClient,
+    launch_folder: Path,
+    configured: AppSettings,
+    fake_model: list,
+) -> None:
+    conversation_id = start_conversation(app_client)
+    config = providers.load_provider(configured.data_dir)
+
+    async def run() -> None:
+        stream = service.reply_stream(
+            launch_folder, conversation_id, "Keep going.", [], config
+        )
+        await stream.__anext__()
+        await stream.__anext__()
+        # The window closed, so the request is cancelled.
+        await stream.aclose()
+
+    asyncio.run(run())
+
+    detail = app_client.get(f"/api/chat/conversations/{conversation_id}").json()
+    assert [item["content"] for item in detail["messages"]] == ["Keep going.", "A"]
+
+
+def test_stopping_when_no_answer_runs_says_so(app_client: TestClient) -> None:
+    conversation_id = start_conversation(app_client)
+
+    response = app_client.post(f"/api/chat/conversations/{conversation_id}/stop")
+
+    assert response.status_code == 200
+    assert response.json() == {"stopping": False}
 
 
 def test_the_model_connection_can_be_tested(

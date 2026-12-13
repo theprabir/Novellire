@@ -688,6 +688,23 @@ button {
   border-color: var(--accent);
 }
 
+.button--danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--paper);
+}
+
+.button--danger:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  filter: brightness(1.08);
+}
+
+.button--danger:disabled:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
 .button--small {
   padding: var(--space-1) var(--space-3);
   font-size: 0.85rem;

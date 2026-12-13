@@ -27,6 +27,49 @@ Rules:
 
 ---
 
+## [0.4.1] — Phase 4: Stop a running answer, remove a saved key
+
+An author can stop an answer while it is being written, and the text that arrived is kept in the
+conversation. A saved API key can be removed from Settings. The Phase 4 chat code was reviewed and
+simplified.
+
+### Added
+
+- Stop a running answer from the chat composer. The backend stops the model call and stores the
+text received so far, so the partial answer stays in the conversation. If the request ends before
+the backend answers, the text is saved when the request is cancelled.
+- New route `POST /api/chat/conversations/{id}/stop`. It reports `stopping: false` when no answer is
+  running.
+- “Remove saved key” in Settings. It calls the existing provider route with an empty key and
+  confirms that no key is saved on this computer.
+
+### Changed
+
+- One shared `describeError()` helper in `services/client.ts` replaces three copies of the same
+  function. The unused `readErrorPayload` alias and the unused
+  `clear_attachment_folder()` helper are gone.
+- `service.reply_stream()` is typed as an async iterator of event dictionaries instead of `Any`.
+
+### Fixed
+
+- A chat error banner is no longer cleared when the conversation it belongs to finishes loading.
+  Problems that arrive while sending and problems that arrive while opening a conversation now have
+  separate messages.
+- Version bumped to `0.4.1` in `backend/pyproject.toml`, `backend/app/__init__.py`,
+  `frontend/package.json` and `frontend/package-lock.json`.
+
+### Tested
+
+- 154 backend tests pass, 1 skipped; `ruff` clean. New tests: a stopped answer keeps its text, an
+  aborted answer keeps its text, the stop route with no running answer, and clearing the key.
+- 26 frontend tests pass; `tsc --noEmit`, ESLint and the production build are clean.
+- Tried in the browser with a temporary novel and two stand-in model servers (one streams, one stays
+  silent). In both cases Stop kept the partial answer in the window and in the stored history, and
+  the answer was still there after a page reload.
+- Not tested against a real model: no model server or provider key is available in this environment.
+
+---
+
 ## [0.4.0] — Phase 4: Chat interface
 
 An author can now hold conversations with an AI model inside the open novel. Conversations,

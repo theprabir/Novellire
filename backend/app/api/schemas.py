@@ -207,6 +207,12 @@ class SendMessageRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list)
 
 
+class StopAnswerResponse(BaseModel):
+    """Response of ``POST /api/chat/conversations/{id}/stop``."""
+
+    stopping: bool = Field(description="An answer was running and is now stopping.")
+
+
 class ProviderSettingsResponse(BaseModel):
     """The saved model connection. The key itself is never returned."""
 

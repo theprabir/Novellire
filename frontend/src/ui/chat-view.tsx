@@ -3,14 +3,17 @@
  *
  * Messages are stored by the backend as they are sent, and the answer is
  * streamed back piece by piece. If no model is connected the interface says so
- * and keeps the author's message — it never invents an answer.
+ * and keeps the author's message — it never invents an answer. The author can
+ * stop a running answer; the text received so far is kept.
  */
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import {
   ApiProblem,
+  describeError,
   fetchConversation,
+  stopAnswer,
   streamAssistantReply,
   uploadAttachment,
   type AttachmentSummary,
@@ -33,15 +36,14 @@ interface LoadedMessages {
   messages: ChatMessage[];
 }
 
+/** How long Novellire waits for the backend to stop before it ends the stream. */
+const STOP_GRACE_MS = 1500;
+
 const STARTERS = [
   "Help me sharpen the premise of this novel.",
   "Ask me questions to develop my main character.",
   "List three possible endings and their trade-offs.",
 ];
-
-function describe(error: unknown): string {
-  return error instanceof ApiProblem ? error.message : "Novellire could not complete that request.";
-}
 
 export function ChatView({
   projectName,
@@ -59,10 +61,14 @@ export function ChatView({
   const [pending, setPending] = useState<AttachmentSummary[]>([]);
   const [answer, setAnswer] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const stopRequested = useRef(false);
 
   const messages = loaded.conversationId === conversationId ? loaded.messages : [];
   const loading = conversationId !== null && loaded.conversationId !== conversationId;
@@ -74,11 +80,11 @@ export function ChatView({
       .then((detail) => {
         if (!cancelled) {
           setLoaded({ conversationId, messages: detail.messages });
-          setProblem(null);
+          setLoadProblem(null);
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) setProblem(describe(error));
+        if (!cancelled) setLoadProblem(describeError(error));
       });
     return () => {
       cancelled = true;
@@ -109,10 +115,25 @@ export function ChatView({
       }
       setPending((current) => [...current, ...uploaded]);
     } catch (error) {
-      setProblem(describe(error));
+      setProblem(describeError(error));
     } finally {
       setUploading(false);
     }
+  }
+
+  async function handleStop() {
+    if (!sending || !conversationId || stopping) return;
+    setStopping(true);
+    stopRequested.current = true;
+    try {
+      await stopAnswer(conversationId);
+    } catch {
+      /* The stream below is ended anyway. */
+    }
+    // The model may stay silent for a while. End this stream if the backend has
+    // not stopped the answer shortly after the request.
+    const stream = controller.current;
+    window.setTimeout(() => stream?.abort(), STOP_GRACE_MS);
   }
 
   async function handleSubmit(event?: FormEvent) {
@@ -125,44 +146,80 @@ export function ChatView({
     setNotice(null);
     setAnswer("");
     setDraft("");
+    stopRequested.current = false;
+    setStopping(false);
     const attachments = pending;
     setPending([]);
+    const stream = new AbortController();
+    controller.current = stream;
 
     let target = conversationId;
+    let received = "";
+    let saved = false;
     try {
       if (!target) {
         target = await onCreateConversation();
         if (!target) throw new ApiProblem("Novellire could not start a conversation.", "create_failed");
       }
 
-      for await (const event of streamAssistantReply(
+      for await (const reply of streamAssistantReply(
         target,
         text,
         attachments.map((item) => item.attachment_id),
+        stream.signal,
       )) {
-        if (event.type === "user" || event.type === "done") {
-          append(target, event.message);
-        } else if (event.type === "delta") {
-          setAnswer((current) => (current ?? "") + event.text);
-        } else if (event.type === "error") {
-          setProblem(event.message);
+        if (reply.type === "user") {
+          append(target, reply.message);
+        } else if (reply.type === "delta") {
+          received += reply.text;
+          setAnswer(received);
+        } else if (reply.type === "done") {
+          append(target, reply.message);
+          saved = true;
+        } else if (reply.type === "stopped") {
+          if (reply.message) append(target, reply.message);
+          saved = true;
+          setNotice("Answer stopped. The text so far is saved in this conversation.");
+        } else if (reply.type === "error") {
+          setProblem(reply.message);
         }
       }
       if (!conversationId) setNotice("Conversation started. It is saved in this novel.");
     } catch (error) {
-      setProblem(describe(error));
+      // A stopped answer is not a failure.
+      if (!stream.signal.aborted) setProblem(describeError(error));
     } finally {
+      const wasStopped = stopRequested.current;
+      controller.current = null;
+      stopRequested.current = false;
+      setStopping(false);
       setAnswer(null);
       setSending(false);
+
+      if (wasStopped && received.trim() && !saved && target) {
+        // The window ended the stream itself: show the text that arrived. The
+        // backend saves it when it sees the cancelled request.
+        setNotice("Answer stopped. The text so far is saved in this conversation.");
+        append(target, {
+          message_id: `stopped-${Date.now()}`,
+          role: "assistant",
+          content: received.trim(),
+          created_at: new Date().toISOString(),
+          attachments: [],
+        });
+      }
+
       if (target) {
         onConversationChanged(target);
-        // Read the stored conversation once more: this is the answer the
-        // novel really holds, even if the window changed mid-answer.
-        try {
-          const detail = await fetchConversation(target);
-          setLoaded({ conversationId: target, messages: detail.messages });
-        } catch {
-          /* The next open of the conversation reloads it from the novel. */
+        if (!wasStopped) {
+          // Read the stored conversation once more: this is the answer the
+          // novel really holds, even if the window changed mid-answer.
+          try {
+            const detail = await fetchConversation(target);
+            setLoaded({ conversationId: target, messages: detail.messages });
+          } catch {
+            /* The next open of the conversation reloads it from the novel. */
+          }
         }
       }
     }
@@ -247,6 +304,11 @@ export function ChatView({
             </li>
           ) : null}
         </ol>
+        {loadProblem ? (
+          <p className="notice notice--error" role="alert">
+            {loadProblem}
+          </p>
+        ) : null}
         <div ref={bottom} />
       </div>
 
@@ -315,6 +377,16 @@ export function ChatView({
             />
           </label>
           <span className="composer__hint">Enter sends. Shift+Enter adds a line.</span>
+          {sending ? (
+            <button
+              type="button"
+              className="button button--danger"
+              onClick={() => void handleStop()}
+              disabled={stopping}
+            >
+              {stopping ? "Stopping…" : "Stop"}
+            </button>
+          ) : null}
           <button
             type="submit"
             className="button button--primary"

@@ -160,6 +160,7 @@ describe("App shell", () => {
     });
     mockAnswer("A quiet answer.");
 
+    vi.spyOn(api, "stopAnswer").mockResolvedValue({ stopping: false });
     vi.spyOn(api, "fetchProviderSettings").mockResolvedValue(PROVIDER);
     vi.spyOn(api, "saveProviderSettings").mockResolvedValue(PROVIDER);
     vi.spyOn(api, "testProvider").mockResolvedValue({
@@ -212,7 +213,14 @@ describe("App shell", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(api.createConversation).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(api.streamAssistantReply).toHaveBeenCalledWith("conv-1", "Hello", []));
+    await waitFor(() =>
+      expect(api.streamAssistantReply).toHaveBeenCalledWith(
+        "conv-1",
+        "Hello",
+        [],
+        expect.any(AbortSignal),
+      ),
+    );
     expect(await screen.findByText("A quiet answer.")).toBeInTheDocument();
     expect((await screen.findAllByText("Chapter one ideas")).length).toBeGreaterThan(0);
   });
@@ -260,6 +268,63 @@ describe("App shell", () => {
     await waitFor(() =>
       expect(api.renameConversation).toHaveBeenCalledWith("conv-1", "New title"),
     );
+  });
+
+  it("stops a running answer and keeps the text that arrived", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.listConversations).mockResolvedValue([CONVERSATION]);
+    vi.mocked(api.fetchConversation).mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [],
+    });
+    let release: (() => void) | null = null;
+    vi.spyOn(api, "streamAssistantReply").mockImplementation(async function* () {
+      yield { type: "user", message: message("m1", "user", "Hello") };
+      yield { type: "delta", text: "Half an answer" };
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      yield { type: "stopped", message: message("m2", "assistant", "Half an answer") };
+    });
+    vi.mocked(api.stopAnswer).mockImplementation(async () => {
+      release?.();
+      return { stopping: true };
+    });
+
+    render(<App />);
+
+    await userEvent.type(await screen.findByLabelText("Your message"), "Hello");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Half an answer")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    await waitFor(() => expect(api.stopAnswer).toHaveBeenCalledWith("conv-1"));
+    expect(
+      await screen.findByText(/Answer stopped\. The text so far is saved/),
+    ).toBeInTheDocument();
+  });
+
+  it("removes the saved API key from the settings view", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchProviderSettings).mockResolvedValue({ ...PROVIDER, has_api_key: true });
+    vi.mocked(api.saveProviderSettings).mockResolvedValue({ ...PROVIDER, has_api_key: false });
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Remove saved key" }));
+
+    await waitFor(() =>
+      expect(api.saveProviderSettings).toHaveBeenCalledWith({
+        base_url: "http://127.0.0.1:11434/v1",
+        model: "test-model",
+        api_key: "",
+      }),
+    );
+    expect(
+      await screen.findByText(/The saved API key was removed/),
+    ).toBeInTheDocument();
   });
 
   it("saves the model connection from the settings view", async () => {
