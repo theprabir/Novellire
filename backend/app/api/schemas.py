@@ -376,6 +376,8 @@ class WorkflowRunSummary(BaseModel):
     concept_id: str | None = None
     bible_id: str | None = None
     plot_id: str | None = None
+    chapter_id: str | None = None
+    chapter_number: int | None = None
     waiting_for: str | None = None
     research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
     research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
@@ -489,6 +491,48 @@ class PlotWorkflowOverview(BaseModel):
     run: WorkflowRunSummary | None = None
     bible: StoryBibleSummary | None = None
     plot: PlotPlanSummary | None = None
+
+
+class ChapterDraftSummary(BaseModel):
+    """One saved draft version of a chapter."""
+
+    version: int
+    word_count: int
+    created_at: datetime | None = None
+    is_approved: bool = False
+
+
+class ChapterSummary(BaseModel):
+    """A chapter row: the draft, the approved text and its draft history."""
+
+    chapter_id: str
+    chapter_number: int
+    title: str | None = None
+    status: str
+    word_count: int = 0
+    draft_content: str | None = None
+    approved_content: str | None = None
+    current_draft_version: int = 0
+    is_approved: bool = False
+    approved_at: datetime | None = None
+    created_at: datetime | None = None
+    drafts: list[ChapterDraftSummary] = Field(default_factory=list)
+
+
+class ChapterWorkflowOverview(BaseModel):
+    """Response of ``GET /api/workflows/chapter``."""
+
+    run: WorkflowRunSummary | None = None
+    plot: PlotPlanSummary | None = None
+    bible: StoryBibleSummary | None = None
+    chapters: list[ChapterSummary] = Field(default_factory=list)
+
+
+class StartChapterRequest(BaseModel):
+    """Body of ``POST /api/workflows/chapter/start``."""
+
+    chapter_number: int = Field(ge=1, le=10000)
+    word_count_target: int | None = Field(default=None, ge=100, le=50000)
 
 
 class StartWorkflowRequest(BaseModel):

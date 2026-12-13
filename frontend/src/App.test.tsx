@@ -27,6 +27,7 @@ const INFO: api.ApiInfoResponse = {
     research: "available",
     story_bible: "available",
     plot_architecture: "available",
+    chapter_production: "available",
     manuscript_export: "under_development",
   },
 };
@@ -67,6 +68,8 @@ function developmentRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowR
     concept_id: null,
     bible_id: null,
     plot_id: null,
+    chapter_id: null,
+    chapter_number: null,
     waiting_for: null,
     research_sources: [],
     research_notes: [],
@@ -169,6 +172,40 @@ function plotRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
   });
 }
 
+
+function chapterRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
+  return developmentRun({
+    workflow_type: "chapter_production",
+    current_step: "outline_approval",
+    waiting_for: "outline",
+    chapter_id: "chapter-1",
+    chapter_number: 1,
+    steps: [
+      workflowStep("context", "Story context", "done", "Story context for chapter 1."),
+      workflowStep("chapter_outline", "Detailed outline", "done", "Title: The lamp room\n\n## Scene 1\nOpen in the lamp room."),
+      workflowStep("outline_approval", "Your outline approval", "pending"),
+      workflowStep("chapter_draft", "Chapter draft", "pending"),
+      workflowStep("approval", "Your approval", "pending"),
+    ],
+    ...overrides,
+  });
+}
+
+const APPROVED_CHAPTER: api.ChapterRecord = {
+  chapter_id: "chapter-1",
+  chapter_number: 1,
+  title: "The lamp room",
+  status: "approved",
+  word_count: 12,
+  draft_content: "Mara climbed to the lamp room.",
+  approved_content: "Mara climbed to the lamp room.",
+  current_draft_version: 1,
+  is_approved: true,
+  approved_at: "2026-01-01T12:00:00Z",
+  created_at: "2026-01-01T12:00:00Z",
+  drafts: [{ version: 1, word_count: 12, created_at: "2026-01-01T12:00:00Z", is_approved: true }],
+};
+
 const PROJECT: api.ProjectResponse = {
   project: {
     id: "9f2c1d4e-aaaa-bbbb-cccc-1234567890ab",
@@ -244,7 +281,7 @@ const MODEL_SETTINGS: api.ModelSettings = {
   assignments: {},
   roles: [
     { role_id: "chat", label: "Chat", phase: 4, available: true },
-    { role_id: "writing", label: "Chapter writing", phase: 9, available: false },
+    { role_id: "writing", label: "Chapter writing", phase: 9, available: true },
   ],
   presets: [
     {
@@ -373,6 +410,14 @@ describe("App shell", () => {
     });
     vi.spyOn(api, "fetchPlotWorkflow").mockResolvedValue({ run: null, bible: null, plot: null });
     vi.spyOn(api, "startPlotWorkflow").mockResolvedValue(plotRun());
+    vi.spyOn(api, "fetchChapterWorkflow").mockResolvedValue({
+      run: null,
+      plot: null,
+      bible: null,
+      chapters: [],
+    });
+    vi.spyOn(api, "startChapterWorkflow").mockResolvedValue(chapterRun());
+    vi.spyOn(api, "approveOutline").mockResolvedValue(chapterRun({ current_step: "approval" }));
     vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
     vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
     vi.spyOn(api, "addResearchSource").mockResolvedValue({
@@ -611,7 +656,7 @@ describe("App shell", () => {
         active_provider_id: "p1",
         free_only: true,
         daily_request_limit: null,
-        assignments: { chat: "p1" },
+        assignments: { chat: "p1", writing: null },
       }),
     );
     expect(await screen.findByText("Model choices saved.")).toBeInTheDocument();
@@ -941,6 +986,59 @@ describe("App shell", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText(/Previous master plot text about the keeper\./)).toHaveLength(1);
     expect(screen.getByText("Chapter 1: The lamp room")).toBeInTheDocument();
+  });
+
+  it("starts a chapter from the approved plot and approves the outline", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchChapterWorkflow).mockResolvedValue({
+      run: null,
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [],
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Chapter production" }),
+    );
+    await userEvent.type(await screen.findByLabelText("Chapter number"), "1");
+    await userEvent.click(screen.getByRole("button", { name: "Start this chapter" }));
+
+    await waitFor(() => expect(api.startChapterWorkflow).toHaveBeenCalledWith(1, null));
+
+    vi.mocked(api.fetchChapterWorkflow).mockResolvedValue({
+      run: chapterRun(),
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Chapter production" }));
+    expect(await screen.findByText(/Approve detailed outline/)).toBeInTheDocument();
+    expect(screen.getByText(/Open in the lamp room/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Approve detailed outline" }));
+    await waitFor(() => expect(api.approveOutline).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("shows an approved chapter and asks for the plot plan first", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchChapterWorkflow).mockResolvedValue({
+      run: chapterRun({ status: "completed", current_step: "approval" }),
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [APPROVED_CHAPTER],
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Chapter production" }),
+    );
+
+    expect(await screen.findByText(/Chapter 1: The lamp room/)).toBeInTheDocument();
+    expect(screen.getByText(/Mara climbed to the lamp room/)).toBeInTheDocument();
   });
 
   it("switches the theme from the toolbar", async () => {

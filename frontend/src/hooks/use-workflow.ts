@@ -12,20 +12,24 @@ import {
   addResearchNote,
   addResearchSource,
   approveConcept,
+  approveOutline,
   cancelWorkflowRun,
   chooseDirection,
   continueBible,
   describeError,
   fetchBibleWorkflow,
+  fetchChapterWorkflow,
   fetchCreativeWorkflow,
   fetchPlotWorkflow,
   fetchResearch,
   retryWorkflowRun,
   reviseConcept,
   startBibleWorkflow,
+  startChapterWorkflow,
   startCreativeWorkflow,
   startPlotWorkflow,
   type BibleOverview,
+  type ChapterOverview,
   type CreativeOverview,
   type PlotOverview,
   type ResearchOverview,
@@ -233,6 +237,28 @@ export function usePlotWorkflow(projectId: string | null): PlotWorkflow {
     ...state,
     overview: state.data,
     start: () => state.act(() => startPlotWorkflow()),
+    approve: () => state.act(() => approveConcept(runId, {})),
+  };
+}
+
+export interface ChapterWorkflow extends Omit<RunState<ChapterOverview>, "data"> {
+  overview: ChapterOverview | null;
+  start: (chapterNumber: number, wordCountTarget: number | null) => Promise<boolean>;
+  approveOutline: () => Promise<boolean>;
+  approve: () => Promise<boolean>;
+}
+
+/** Chapter production run, from the approved plot plan. */
+export function useChapterWorkflow(projectId: string | null): ChapterWorkflow {
+  const state = useRun(projectId, fetchChapterWorkflow, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+
+  return {
+    ...state,
+    overview: state.data,
+    start: (chapterNumber, wordCountTarget) =>
+      state.act(() => startChapterWorkflow(chapterNumber, wordCountTarget)),
+    approveOutline: () => state.act(() => approveOutline(runId)),
     approve: () => state.act(() => approveConcept(runId, {})),
   };
 }

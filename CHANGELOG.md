@@ -27,6 +27,49 @@ Rules:
 
 ---
 
+## [0.9.0] — Phase 9: Chapter production
+
+Novellire can now generate a complete chapter from an approved plot plan. One guided workflow writes
+one chapter at a time: it builds the story context for that chapter, writes a detailed outline and
+pauses for the author approval, then writes the chapter draft and pauses again. Only the chapter
+approval saves the chapter and a versioned draft as canon, and writes the files under `Chapters/`.
+Phase 9 is complete.
+
+### Added — Backend (`backend/`)
+
+- Workflow engine: the `chapter_production` workflow with five steps — story context, detailed
+  outline, the outline approval pause, chapter draft and the chapter approval. The context step is
+  built by Novellire itself, with no model call: the bible overview, the characters, the chapter's
+  plot outline, the clues placed in that chapter, the previous approved chapters and the timeline
+  entries for the chapter. The detailed outline and the draft each use the model chosen for their
+  writing task.
+- Two approval gates: the run pauses after the detailed outline, and the outline approval is what
+  starts the draft. Chapter approval is the only action that writes the approved chapter text and a
+  `ChapterDraft` version; asking for changes rewrites the outline or the draft with the author note.
+- Chapter files: the approved detailed outline, one file per draft version and the approved text
+  under `Chapters/Chapter_NNN/`.
+- Workflow routes: `GET /api/workflows/chapter`, `POST /api/workflows/chapter/start` and
+  `POST /api/workflows/runs/{id}/approve-outline`. Chapter approval, revision, retry and cancel use
+  the shared run routes.
+- `/api/info` reports `chapter_production` as available.
+- The chapter planning and writing task roles are available in the model choices.
+
+### Added — Frontend (`frontend/`)
+
+- “Chapter production” view: the chapter picker from the approved plot plan, an optional word-count
+  target, the context and outline steps, the two approval cards and the approved chapters. A new run
+  starts for one chosen chapter, and the approved chapters stay visible afterwards.
+
+### Tested
+
+- Backend tests cover starting without an approved plan, building the context, approving the outline
+  before any draft, approving the chapter (chapter, draft version and files), revising the outline
+  and the draft, and giving chapter two the approved chapter one as context.
+- Frontend tests cover starting a chapter from the approved plan, approving the detailed outline and
+  showing an approved chapter.
+
+---
+
 ## [0.8.0] — Phase 8: Plot architecture
 
 Novellire can now build the plot plan from the approved Story Bible. A third guided workflow writes the

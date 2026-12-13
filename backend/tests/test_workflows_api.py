@@ -212,6 +212,27 @@ class FakeModel:
                 "Hook: The diary gains a new entry.\n"
                 "Transition: Dawn over Blackrock Island."
             )
+        elif "write the detailed outline for chapter" in text:
+            nl = chr(10)
+            answer = nl.join([
+                "Title: The lamp room",
+                "",
+                "## Scene 1",
+                "Location: Lamp room",
+                "Time: Dawn",
+                "Characters: Mara Ellison",
+                "POV: Mara Ellison",
+                "Objective: Find the diary",
+                "Conflict: The entry names a murder",
+                "New information: The diary is real",
+                "Outcome: Mara reads the entry",
+                "Transition: She reads again",
+            ])
+        elif "write the complete draft of chapter" in text:
+            if "Make the entry colder" in text:
+                answer = "Wind pressed at the glass. Mara climbed at dawn instead."
+            else:
+                answer = "Mara climbed to the lamp room before dawn and opened the diary."
         elif "validate this plot plan" in text:
             answer = (
                 "1. Medium — Chapter 1 carries two clues.\n"
@@ -482,7 +503,7 @@ def test_the_workflow_tasks_can_use_their_own_model(client: TestClient) -> None:
     assert roles["validation"]["available"] is True
     assert roles["research"]["available"] is True
     assert roles["plot"]["available"] is True
-    assert roles["writing"]["available"] is False
+    assert roles["writing"]["available"] is True  # chapter writing is Phase 9
 
 
 def approve_concept(client: TestClient) -> dict:
@@ -717,3 +738,162 @@ def test_plot_revise_rewrites_every_step(
     assert ready["revisions"] == ["Give Mara a second turn."]
     assert len(fake_model.prompts) > prompts_before
     assert app_client.get("/api/workflows/plot").json()["plot"] is None
+
+
+def approve_plot(client: TestClient) -> dict:
+    approve_bible(client)
+    run = start_plot(client)
+    waiting_at(client, run["run_id"], "approval")
+    approved = client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    return approved.json()
+
+
+def start_chapter(client: TestClient, number: int = 1, target: int | None = None) -> dict:
+    body: dict = {"chapter_number": number}
+    if target:
+        body["word_count_target"] = target
+    response = client.post("/api/workflows/chapter/start", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_chapter_needs_an_approved_plan(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    response = app_client.post("/api/workflows/chapter/start", json={"chapter_number": 1})
+
+    assert response.status_code == 409
+    assert "plot" in response.json()["error"]["message"].lower()
+
+
+def test_chapter_run_outlines_approves_and_drafts(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+
+    # The context step is built here, then the detailed outline is written.
+    ready = waiting_at(app_client, run["run_id"], "outline_approval")
+    assert ready["workflow_type"] == "chapter_production"
+    assert ready["waiting_for"] == "outline"
+    assert step(ready, "context")["status"] == "done"
+    assert "Blackrock" in step(ready, "context")["output"] or "Mara" in step(
+        ready, "context"
+    )["output"]
+    assert "Scene 1" in step(ready, "chapter_outline")["output"]
+    assert step(ready, "chapter_draft")["status"] == "pending"
+    # Nothing is a stored chapter text before the outline approval.
+    assert app_client.get("/api/workflows/chapter").json()["chapters"][0][
+        "approved_content"
+    ] is None
+
+    approved_outline = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/approve-outline"
+    )
+    assert approved_outline.status_code == 200, approved_outline.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert "Mara climbed" in step(ready, "chapter_draft")["output"]
+    assert app_client.get("/api/workflows/chapter").json()["chapters"][0][
+        "approved_content"
+    ] is None
+
+    approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "completed"
+    assert approved.json()["chapter_id"]
+    assert approved.json()["chapter_number"] == 1
+
+    chapters = app_client.get("/api/workflows/chapter").json()["chapters"]
+    assert len(chapters) == 1
+    chapter = chapters[0]
+    assert chapter["status"] == "approved"
+    assert chapter["is_approved"] is True
+    assert "Mara climbed" in chapter["approved_content"]
+    assert chapter["word_count"] > 0
+    assert chapter["current_draft_version"] == 1
+    assert chapter["drafts"][0]["version"] == 1
+    assert chapter["drafts"][0]["is_approved"] is True
+
+    base = launch_folder / "Chapters" / "Chapter_001"
+    assert (base / "outline.md").is_file()
+    assert (base / "draft_001.md").is_file()
+    assert (base / "approved.md").is_file()
+    assert "Mara climbed" in (base / "approved.md").read_text(encoding="utf-8")
+
+
+def test_chapter_outline_can_be_revised_before_a_draft(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    prompts_before = len(fake_model.prompts)
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Open in the lamp room at dawn."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "outline_approval")
+
+    assert ready["revisions"] == ["Open in the lamp room at dawn."]
+    assert len(fake_model.prompts) > prompts_before
+    assert app_client.get("/api/workflows/chapter").json()["chapters"][0][
+        "approved_content"
+    ] is None
+
+
+def test_chapter_draft_can_be_revised_and_stores_a_new_version(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(app_client, run["run_id"], "approval")
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Make the entry colder."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert ready["revisions"] == ["Make the entry colder."]
+    assert "dawn instead" in step(ready, "chapter_draft")["output"]
+
+    approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    chapter = app_client.get("/api/workflows/chapter").json()["chapters"][0]
+    assert chapter["current_draft_version"] == 1
+    assert "dawn instead" in chapter["approved_content"]
+
+
+def test_chapter_two_receives_chapter_one_in_its_context(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(app_client, run["run_id"], "approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+
+    second = start_chapter(app_client, 9)
+    ready = waiting_at(app_client, second["run_id"], "outline_approval")
+    context = step(ready, "context")["output"]
+    assert "Previous approved chapter 1" in context
+    assert "Mara climbed" in context
+
+
+def test_chapter_roles_are_available(client: TestClient) -> None:
+    roles = {role["role_id"]: role for role in client.get("/api/models").json()["roles"]}
+
+    assert roles["chapter_planning"]["available"] is True
+    assert roles["writing"]["available"] is True

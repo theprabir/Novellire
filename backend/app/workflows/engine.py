@@ -9,6 +9,10 @@ the author's approval writes each result to the novel as canon.
 Every step is stored in the novel database as a checkpoint. The run pauses where
 the author must act, and everything is stored, so a closed window or a restarted
 application never loses the work: the author resumes from the saved checkpoint.
+
+The chapter workflow builds one chapter from the approved plot plan: built-in
+context, a detailed outline for approval, then the draft. Approval saves a
+versioned draft, the approved chapter text, and files under Chapters/.
 """
 
 from __future__ import annotations
@@ -25,6 +29,8 @@ from sqlmodel import select
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
 from app.database.models import (
+    Chapter,
+    ChapterDraft,
     ChapterOutline,
     Character,
     Clue,
@@ -53,6 +59,7 @@ logger = get_logger("workflows")
 WORKFLOW_TYPE = "creative_development"
 BIBLE_WORKFLOW_TYPE = "research_and_story_bible"
 PLOT_WORKFLOW_TYPE = "plot_architecture"
+CHAPTER_WORKFLOW_TYPE = "chapter_production"
 
 STATUS_RUNNING = "running"
 STATUS_WAITING = "waiting_author"
@@ -81,6 +88,15 @@ PLOT_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 #: (step key, title, model role; no role means a human step)
+CHAPTER_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
+    ("context", "Story context", "chapter_planning"),
+    ("chapter_outline", "Detailed outline", "chapter_planning"),
+    ("outline_approval", "Your outline approval", None),
+    ("chapter_draft", "Chapter draft", "writing"),
+    ("approval", "Your approval", None),
+)
+
+#: (step key, title, model role; no role means a human step)
 BIBLE_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("scenario", "Research plan", "research"),
     ("dossier", "Research dossier", "research"),
@@ -100,12 +116,16 @@ STEP_ROLES_BY_WORKFLOW: dict[str, dict[str, str]] = {
     PLOT_WORKFLOW_TYPE: {
         key: role for key, _, role in PLOT_STEP_DEFINITIONS if role
     },
+    CHAPTER_WORKFLOW_TYPE: {
+        key: role for key, _, role in CHAPTER_STEP_DEFINITIONS if role
+    },
 }
 
 #: Steps after which the run pauses for the author, per workflow.
 _PAUSE_AFTER: dict[str, dict[str, str]] = {
     WORKFLOW_TYPE: {"brainstorm": "direction"},
     BIBLE_WORKFLOW_TYPE: {"scenario": "research"},
+    CHAPTER_WORKFLOW_TYPE: {"outline_approval": "outline"},
 }
 
 #: Run tasks in this process, so one run cannot execute twice.
@@ -296,10 +316,15 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "tone": data.get("tone"),
         "notes": data.get("notes"),
         "direction": data.get("direction"),
-        "revisions": [str(item) for item in data.get("revisions") or []],
+        "revisions": [
+            *[str(item) for item in data.get("revisions") or []],
+            *[str(item) for item in data.get("outline_revisions") or []],
+        ],
         "concept_id": output.get("concept_id"),
         "bible_id": output.get("bible_id"),
         "plot_id": output.get("plot_id"),
+        "chapter_id": data.get("chapter_id") or output.get("chapter_id"),
+        "chapter_number": data.get("chapter_number"),
         "waiting_for": (
             _PAUSE_AFTER.get(run.workflow_type, {}).get(run.current_step or "")
             if run.status == STATUS_WAITING
@@ -502,6 +527,11 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         concept = _latest_concept_row(root)
         if concept:
             data["concept"] = concept.summary
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+        data["chapter_context"] = _text(steps, "context")
+        text = _text(steps, "chapter_outline")
+        if text:
+            data["chapter_outline"] = text
     return data
 
 
@@ -785,6 +815,39 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
                 _pause(root, run_id)
                 return
 
+            if step.step_key == "context":
+                _set_step(
+                    root,
+                    step.step_id,
+                    status="running",
+                    attempts=step.attempts + 1,
+                    error=None,
+                    started_at=_now(),
+                    finished_at=None,
+                )
+                number = int(_load_json(run.input_data).get("chapter_number") or 1)
+                try:
+                    text = _chapter_context(root, number)
+                except Exception:
+                    logger.exception("The chapter context step failed")
+                    text = ""
+                if not text:
+                    message = (
+                        "Novellire could not build the story context. "
+                        "The saved steps are safe. Try the step again."
+                    )
+                    _set_step(
+                        root, step.step_id,
+                        status="failed", error=message, finished_at=_now(),
+                    )
+                    _set_run(root, run_id, status=STATUS_FAILED, error=message)
+                    return
+                _set_step(
+                    root, step.step_id,
+                    status="done", output=text, finished_at=_now(),
+                )
+                continue
+
             if not await _run_model_step(root, data_dir, run, step):
                 return
 
@@ -959,6 +1022,11 @@ def _parse_bible_sections(
     return characters, {"locations": locations, "rules": rules}, relationships, timeline
 
 
+def _write_markdown(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.rstrip() + "\n", encoding="utf-8", newline="\n")
+
+
 def _write_bible_files(
     root: Path, title: str, *, overview: str, dossier: str,
     characters: list[dict[str, str]], world: dict[str, Any],
@@ -968,10 +1036,7 @@ def _write_bible_files(
     for directory in ("characters", "world", "relationships", "research"):
         (base / directory).mkdir(parents=True, exist_ok=True)
 
-    def write(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text.rstrip() + "\n", encoding="utf-8", newline="\n")
-
+    write = _write_markdown
     write(base / "research" / "dossier.md", f"# Research dossier\n\n{dossier}")
     write(base / "premise.md", f"# {title}\n\n{overview}")
     for character in characters:
@@ -1138,6 +1203,8 @@ def _approve_bible(root: Path, run_id: str) -> dict[str, Any]:
 def _revise_at_approval(
     root: Path, data_dir: Path, run_id: str, *, note: str,
     keep_steps: set[str],
+    wait_step: str = "approval",
+    revisions_key: str = "revisions",
 ) -> dict[str, Any]:
     """Ask for changes at approval: append the note, reset steps, resume.
 
@@ -1146,12 +1213,12 @@ def _revise_at_approval(
     Callers check the workflow type first, for a type-specific message.
     """
     run = _require_run(root, run_id)
-    _require_waiting(root, run, "approval")
+    _require_waiting(root, run, wait_step)
     clean = " ".join(note.split())
     if not clean:
         raise WorkflowInputError("Write what should change first.")
     data = _load_json(run.input_data)
-    data["revisions"] = [*data.get("revisions", []), clean[:2000]]
+    data[revisions_key] = [*data.get(revisions_key, []), clean[:2000]]
     rerun = [
         step.step_id for step in _steps(root, run_id)
         if step.step_key not in keep_steps
@@ -1177,10 +1244,7 @@ def _write_plot_files(
     base = root / "Plot"
     base.mkdir(parents=True, exist_ok=True)
 
-    def write(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text.rstrip() + "\n", encoding="utf-8", newline="\n")
-
+    write = _write_markdown
     write(base / "master_plot.md", f"# Master plot: {title}\n\n{master_plot}")
     write(base / "mystery.md", f"# Mystery architecture\n\n{mystery}")
     write(base / "validation.md", f"# Plot validation\n\n{validation}")
@@ -1499,12 +1563,361 @@ def start_bible(root: Path, data_dir: Path) -> dict[str, Any]:
     return run_dict(root, _require_run(root, run_id))
 
 
+def _plan_outline_text(entry: dict[str, Any]) -> str:
+    lines = [f"Chapter {entry.get('chapter_number')}"]
+    if entry.get("title"):
+        lines[0] += f": {entry['title']}"
+    for label, key in (
+        ("Purpose", "purpose"), ("Opening", "opening"), ("Conflict", "conflict"),
+        ("Scenes", "scenes"), ("Characters", "characters"),
+        ("Objectives", "objectives"), ("Clues introduced", "clues_introduced"),
+        ("Clues reinforced", "clues_reinforced"), ("Emotion", "emotion"),
+        ("Hook", "hook"), ("Transition", "transition"),
+    ):
+        if entry.get(key):
+            lines.append(f"{label}: {entry[key]}")
+    return "\n".join(lines)
+
+
+def _chapter_dict(row: Chapter, drafts: list[ChapterDraft]) -> dict[str, Any]:
+    return {
+        "chapter_id": row.chapter_id,
+        "chapter_number": row.chapter_number,
+        "title": row.title,
+        "status": row.status,
+        "word_count": row.word_count,
+        "draft_content": row.draft_content,
+        "approved_content": row.approved_content,
+        "current_draft_version": row.current_draft_version,
+        "is_approved": row.is_approved,
+        "approved_at": row.approved_at,
+        "created_at": row.created_at,
+        "drafts": [
+            {
+                "version": draft.version,
+                "word_count": draft.word_count,
+                "created_at": draft.created_at,
+                "is_approved": draft.is_approved,
+            }
+            for draft in drafts
+        ],
+    }
+
+
+def approved_chapters(root: Path) -> list[dict[str, Any]]:
+    """Every chapter row in the novel, oldest chapter first."""
+    with session_scope(root) as session:
+        rows = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .order_by(Chapter.chapter_number)
+        ).all()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            session.expunge(row)
+            drafts = session.scalars(
+                select(ChapterDraft)
+                .where(ChapterDraft.chapter_id == row.chapter_id)
+                .order_by(ChapterDraft.version)
+            ).all()
+            for draft in drafts:
+                session.expunge(draft)
+            result.append(_chapter_dict(row, list(drafts)))
+        return result
+
+
+def _chapter_context(root: Path, chapter_number: int) -> str:
+    """Build the targeted context for one chapter (the Context Builder step)."""
+    parts: list[str] = []
+    plan = latest_plan(root)
+    bible = latest_bible(root)
+    outline_entry: dict[str, Any] | None = None
+    if plan is not None:
+        for entry in json.loads(plan.chapter_outlines_data or "[]"):
+            if int(entry.get("chapter_number") or 0) == chapter_number:
+                outline_entry = entry
+                break
+    if bible is not None:
+        lines = [f"Approved Story Bible: {bible.title}", bible.overview]
+        characters = json.loads(bible.characters_data or "[]")
+        wanted = set()
+        if outline_entry is not None:
+            raw = str(outline_entry.get("characters") or "")
+            wanted = {name.strip().lower() for name in raw.split(",") if name.strip()}
+        shown = [
+            item for item in characters
+            if not wanted or str(item.get("name") or "").lower() in wanted
+        ]
+        lines.append(_format_sections(shown, "Character", "name"))
+        parts.append("\n".join(line for line in lines if line))
+    if outline_entry is not None:
+        parts.append(
+            "Approved outline for this chapter from the plot plan:\n"
+            + _plan_outline_text(outline_entry)
+        )
+    if plan is not None:
+        if plan.master_plot:
+            parts.append(f"Master plot:\n{plan.master_plot}")
+        clues = [
+            item for item in json.loads(plan.clues_data or "[]")
+            if _chapter_number(str(item.get("introduced_chapter", ""))) == chapter_number
+            or _chapter_number(str(item.get("resolved_chapter", ""))) == chapter_number
+        ]
+        if clues:
+            parts.append(
+                "Clues placed in this chapter:\n"
+                + _format_sections(clues, "Clue", "label")
+            )
+    with session_scope(root) as session:
+        previous = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.chapter_number < chapter_number)
+            .where(Chapter.is_approved == True)  # noqa: E712
+            .order_by(Chapter.chapter_number)
+        ).all()
+        for row in previous:
+            content = row.approved_content or ""
+            parts.append(
+                f"Previous approved chapter {row.chapter_number}"
+                f" ({row.title or 'no title'}), complete:\n{content[:6000]}"
+            )
+        entries = session.scalars(
+            select(TimelineEntry)
+            .where(TimelineEntry.project_id == _project_id(root))
+            .where(TimelineEntry.related_chapter == chapter_number)
+        ).all()
+        if entries:
+            names = "\n".join(
+                f"- {entry.title}: {entry.description or ''}" for entry in entries
+            )
+            parts.append(f"Timeline entries for this chapter:\n{names}")
+    return "\n\n".join(part for part in parts if part)
+
+
+def start_chapter(
+    root: Path, data_dir: Path, *, chapter_number: int,
+    word_count_target: int | None = None,
+) -> dict[str, Any]:
+    """Create a chapter production run from the approved plot plan."""
+    plan = latest_plan(root)
+    if plan is None:
+        raise WorkflowStateError(
+            "Approve a plot plan in Plot architecture first. "
+            "Then write a chapter here."
+        )
+    entry = next(
+        (
+            item for item in json.loads(plan.chapter_outlines_data or "[]")
+            if int(item.get("chapter_number") or 0) == chapter_number
+        ),
+        None,
+    )
+    if entry is None:
+        raise WorkflowStateError(
+            f"There is no approved outline for chapter {chapter_number} "
+            "in the plot plan."
+        )
+    for role in ("chapter_planning", "writing"):
+        chosen = selection.select_for_role(data_dir, role)
+        if chosen.profile is None:
+            raise WorkflowModelError(chosen.reason)
+    current = latest_typed(root, CHAPTER_WORKFLOW_TYPE)
+    if current and current["status"] in (STATUS_RUNNING, STATUS_WAITING):
+        raise WorkflowStateError(
+            "A chapter run is already open. Finish it, resume it, "
+            "or cancel it first."
+        )
+    with session_scope(root) as session:
+        outline_row = session.scalars(
+            select(ChapterOutline)
+            .where(ChapterOutline.project_id == _project_id(root))
+            .where(ChapterOutline.chapter_number == chapter_number)
+        ).first()
+        outline_id = outline_row.outline_id if outline_row else None
+        chapter = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.chapter_number == chapter_number)
+        ).first()
+        if chapter is not None:
+            chapter.outline_id = outline_id
+            if not chapter.is_approved:
+                chapter.status = "drafting"
+            session.add(chapter)
+            chapter_id = chapter.chapter_id
+        else:
+            chapter = Chapter(
+                project_id=_project_id(root),
+                chapter_number=chapter_number,
+                title=(str(entry.get("title") or "")[:200] or None),
+                outline_id=outline_id,
+                status="drafting",
+            )
+            session.add(chapter)
+            session.flush()
+            chapter_id = chapter.chapter_id
+        run = WorkflowRun(
+            project_id=_project_id(root),
+            workflow_type=CHAPTER_WORKFLOW_TYPE,
+            status=STATUS_RUNNING,
+            current_step="context",
+            input_data=_json({
+                "chapter_id": chapter_id,
+                "chapter_number": chapter_number,
+                "plan_id": plan.plan_id,
+                "plan_outline": _plan_outline_text(entry),
+                "word_count_target": word_count_target,
+                "revisions": [],
+                "outline_revisions": [],
+            }),
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.run_id
+        for key, title, _role in CHAPTER_STEP_DEFINITIONS:
+            session.add(WorkflowStep(run_id=run_id, step_key=key, title=title))
+    _launch(root, data_dir, run_id)
+    return run_dict(root, _require_run(root, run_id))
+
+
+def approve_outline(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
+    """The author approves the detailed outline; the draft step begins."""
+    run = _require_run(root, run_id)
+    if run.workflow_type != CHAPTER_WORKFLOW_TYPE:
+        raise WorkflowStateError("This run is not a chapter production run.")
+    if run.status == STATUS_RUNNING and is_active(run_id):
+        raise WorkflowStateError("This run is still working. Wait for it to pause.")
+    _require_waiting(root, run, "outline_approval")
+    steps = _steps(root, run_id)
+    outline = _text(steps, "chapter_outline")
+    if not outline:
+        raise WorkflowStateError(
+            "There is no detailed outline to approve. Continue the run first."
+        )
+    data = _load_json(run.input_data)
+    data["approved_outline"] = outline
+    approval_step = next(
+        (s for s in steps if s.step_key == "outline_approval"), None
+    )
+    if approval_step is not None:
+        _set_step(root, approval_step.step_id, status="done", finished_at=_now())
+    return _resume(
+        root, data_dir, run_id,
+        input_data=_json(data), current_step="chapter_draft",
+    )
+
+
+def _write_chapter_files(
+    root: Path, number: int, *, outline: str, draft: str, version: int,
+) -> None:
+    base = root / "Chapters" / f"Chapter_{number:03d}"
+    base.mkdir(parents=True, exist_ok=True)
+
+    write = _write_markdown
+    write(base / "outline.md", f"# Chapter {number} outline\n\n{outline}")
+    write(
+        base / f"draft_{version:03d}.md",
+        f"# Chapter {number} draft {version}\n\n{draft}",
+    )
+    write(base / "approved.md", f"# Chapter {number}\n\n{draft}")
+
+
+def _outline_title(outline: str) -> str:
+    for line in outline.splitlines()[:5]:
+        if line.strip().lower().startswith("title:"):
+            return line.split(":", 1)[1].strip().strip("*")[:200]
+    return ""
+
+
+def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
+    run = _require_run(root, run_id)
+    _require_waiting(root, run, "approval")
+    steps = _steps(root, run_id)
+    draft = _text(steps, "chapter_draft")
+    if not draft:
+        raise WorkflowStateError(
+            "There is no chapter draft to approve. Continue the run first."
+        )
+    data = _load_json(run.input_data)
+    number = int(data.get("chapter_number") or 0)
+    outline = str(data.get("approved_outline") or _text(steps, "chapter_outline"))
+    approval = next((s for s in steps if s.step_key == "approval"), None)
+    word_count = len(draft.split())
+    title = _outline_title(outline)
+
+    with session_scope(root) as session:
+        chapter = session.get(Chapter, str(data.get("chapter_id") or ""))
+        if chapter is None or chapter.project_id != run.project_id:
+            chapter = session.scalars(
+                select(Chapter)
+                .where(Chapter.project_id == run.project_id)
+                .where(Chapter.chapter_number == number)
+            ).first()
+        if chapter is None:
+            raise WorkflowStateError(
+                "This chapter is not in the novel. Start the chapter again."
+            )
+        if title:
+            chapter.title = title
+        old_drafts = session.scalars(
+            select(ChapterDraft)
+            .where(ChapterDraft.chapter_id == chapter.chapter_id)
+            .order_by(ChapterDraft.version.desc())
+        ).all()
+        for old in old_drafts:
+            old.is_approved = False
+            session.add(old)
+        version = int(old_drafts[0].version) + 1 if old_drafts else 1
+        session.add(ChapterDraft(
+            chapter_id=chapter.chapter_id,
+            version=version,
+            content=draft,
+            word_count=word_count,
+            generated_by="chapter_production",
+            is_approved=True,
+        ))
+        chapter.draft_content = draft
+        chapter.approved_content = draft
+        chapter.word_count = word_count
+        chapter.status = "approved"
+        chapter.is_approved = True
+        chapter.current_draft_version = version
+        chapter.approved_at = _now()
+        chapter.updated_at = _now()
+        session.add(chapter)
+        chapter_id = chapter.chapter_id
+
+        stored = session.get(WorkflowRun, run_id)
+        if stored is not None:
+            stored.status = STATUS_COMPLETED
+            stored.current_step = "approval"
+            stored.output_data = _json({
+                "chapter_id": chapter_id,
+                "chapter_number": number,
+            })
+            stored.completed_at = _now()
+            stored.error = None
+            session.add(stored)
+        if approval is not None:
+            row = session.get(WorkflowStep, approval.step_id)
+            if row is not None:
+                row.status = "done"
+                row.finished_at = _now()
+                session.add(row)
+
+    _write_chapter_files(root, number, outline=outline, draft=draft, version=version)
+    return run_dict(root, _require_run(root, run_id))
+
+
 def approve(
     root: Path, run_id: str, *, title: str | None, logline: str | None
 ) -> dict[str, Any]:
     """Author approval. Bible runs write a Story Bible; creative runs write a concept."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+        return _approve_chapter(root, run_id)
     if run.workflow_type == PLOT_WORKFLOW_TYPE:
         return _approve_plot(root, run_id)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
@@ -1553,6 +1966,22 @@ def revise(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, A
     """The author asks for changes; the work after the first pause runs again."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+        if run.current_step == "outline_approval":
+            return _revise_at_approval(
+                root, data_dir, run_id, note=note, keep_steps={"context"},
+                wait_step="outline_approval",
+                revisions_key="outline_revisions",
+            )
+        if run.current_step == "approval":
+            return _revise_at_approval(
+                root, data_dir, run_id, note=note,
+                keep_steps={"context", "chapter_outline", "outline_approval"},
+            )
+        raise WorkflowStateError(
+            "This run is not waiting for a chapter decision now. "
+            "Reload the screen and try again."
+        )
     if run.workflow_type == PLOT_WORKFLOW_TYPE:
         return revise_plot(root, data_dir, run_id, note=note)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
@@ -1572,7 +2001,7 @@ def retry(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
         raise WorkflowStateError("This run is complete. Start a new development run instead.")
     if run.status == STATUS_WAITING:
         raise WorkflowStateError(
-            "This run waits for you. Choose a direction, approve the concept, or ask for changes."
+            "This run waits for you. Finish the step on the screen, or cancel the run."
         )
 
     stuck = [
@@ -1600,6 +2029,8 @@ def cancel(root: Path, run_id: str) -> dict[str, Any]:
 __all__ = [
     "BIBLE_STEP_DEFINITIONS",
     "BIBLE_WORKFLOW_TYPE",
+    "CHAPTER_STEP_DEFINITIONS",
+    "CHAPTER_WORKFLOW_TYPE",
     "PLOT_STEP_DEFINITIONS",
     "PLOT_WORKFLOW_TYPE",
     "STEP_DEFINITIONS",
@@ -1611,6 +2042,8 @@ __all__ = [
     "add_research_note",
     "add_research_source",
     "approve",
+    "approve_outline",
+    "approved_chapters",
     "approved_concept",
     "bible_dict",
     "cancel",
@@ -1632,5 +2065,6 @@ __all__ = [
     "run_dict",
     "start",
     "start_bible",
+    "start_chapter",
     "start_plot",
 ]

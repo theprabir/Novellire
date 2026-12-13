@@ -656,6 +656,8 @@ export interface WorkflowRun {
   concept_id: string | null;
   bible_id: string | null;
   plot_id: string | null;
+  chapter_id: string | null;
+  chapter_number: number | null;
   waiting_for: string | null;
   research_sources: ResearchSource[];
   research_notes: ResearchNote[];
@@ -837,4 +839,59 @@ export function fetchPlotWorkflow(): Promise<PlotOverview> {
 
 export function startPlotWorkflow(): Promise<WorkflowRun> {
   return request<WorkflowRun>("/workflows/plot/start", { method: "POST", body: {} });
+}
+
+// -- chapter production workflow ---------------------------------------------
+
+export interface ChapterDraftVersion {
+  version: number;
+  word_count: number;
+  created_at: string | null;
+  is_approved: boolean;
+}
+
+export interface ChapterRecord {
+  chapter_id: string;
+  chapter_number: number;
+  title: string | null;
+  status: string;
+  word_count: number;
+  draft_content: string | null;
+  approved_content: string | null;
+  current_draft_version: number;
+  is_approved: boolean;
+  approved_at: string | null;
+  created_at: string | null;
+  drafts: ChapterDraftVersion[];
+}
+
+export interface ChapterOverview {
+  run: WorkflowRun | null;
+  plot: PlotPlan | null;
+  bible: StoryBible | null;
+  chapters: ChapterRecord[];
+}
+
+export function fetchChapterWorkflow(): Promise<ChapterOverview> {
+  return request<ChapterOverview>("/workflows/chapter");
+}
+
+export function startChapterWorkflow(
+  chapterNumber: number,
+  wordCountTarget: number | null,
+): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/chapter/start", {
+    method: "POST",
+    body: {
+      chapter_number: chapterNumber,
+      word_count_target: wordCountTarget,
+    },
+  });
+}
+
+export function approveOutline(runId: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/approve-outline`, {
+    method: "POST",
+    body: {},
+  });
 }

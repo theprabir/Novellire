@@ -432,6 +432,58 @@ def plot_validation_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def _chapter_context_block(data: dict[str, Any]) -> str:
+    return str(data.get("chapter_context") or "")
+
+
+def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_chapter_context_block(data)]
+    parts.append(
+        f"Task: write the detailed outline for chapter "
+        f"{data.get('chapter_number') or '?'}, scene by scene, "
+        "before any prose is written. First line: the chapter title as "
+        "'Title: <>'. Then for each scene use exactly this format:\n\n"
+        "## Scene 1\n"
+        "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nObjective: <>\n"
+        "Conflict: <>\nNew information: <>\nOutcome: <>\nTransition: <>\n\n"
+        "Repeat with Scene 2, Scene 3 and so on. Keep every scene tied to the "
+        "approved outline. Do not write the chapter prose."
+    )
+    note = _revision_note({**data, "revisions": data.get("outline_revisions")}, "the outline")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_chapter_context_block(data)]
+    outline = str(data.get("approved_outline") or data.get("chapter_outline") or "")
+    if outline:
+        parts.append(f"The approved detailed outline. Follow it scene by scene:\n{outline}")
+    target = data.get("word_count_target")
+    length_hint = (
+        f" Aim for about {target} words." if isinstance(target, int) and target > 0 else ""
+    )
+    parts.append(
+        f"Task: write the complete draft of chapter "
+        f"{data.get('chapter_number') or '?'}.{length_hint} "
+        "Write natural prose only: no scene labels, no notes to the author, no "
+        "summary of the plan. Respect the approved outline, the point of view and "
+        "the tense of the Story Bible. Keep mystery information boundaries: a "
+        "character must not know what they have not learned yet."
+    )
+    note = _revision_note(data, "the draft")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def critique_messages(concept: str) -> list[dict[str, str]]:
     user = (
         f"Story concept to review:\n{concept}\n\n"
@@ -510,6 +562,10 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return chapters_messages(data)
     if step_key == "plot_validation":
         return plot_validation_messages(data)
+    if step_key == "chapter_outline":
+        return chapter_outline_messages(data)
+    if step_key == "chapter_draft":
+        return chapter_draft_messages(data)
     raise KeyError(step_key)
 
 
@@ -517,6 +573,8 @@ __all__ = [
     "arcs_messages",
     "bible_section_messages",
     "brainstorm_messages",
+    "chapter_draft_messages",
+    "chapter_outline_messages",
     "chapters_messages",
     "concept_messages",
     "critique_messages",

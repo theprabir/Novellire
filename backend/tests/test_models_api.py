@@ -87,7 +87,7 @@ def test_the_model_screen_starts_empty_and_names_the_known_services(
     assert {"ollama", "lmstudio", "openai", "gemini", "openrouter", "custom"} <= kinds
     roles = {role["role_id"]: role for role in payload["roles"]}
     assert roles["chat"]["available"] is True
-    assert roles["writing"]["available"] is False
+    assert roles["writing"]["available"] is True  # chapter writing is Phase 9
     assert payload["usage"]["today_requests"] == 0
 
 

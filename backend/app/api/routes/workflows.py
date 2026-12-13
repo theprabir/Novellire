@@ -15,6 +15,7 @@ from app.api.schemas import (
     AddResearchSourceRequest,
     ApproveConceptRequest,
     BibleWorkflowOverview,
+    ChapterWorkflowOverview,
     ChooseDirectionRequest,
     ContinueBibleRequest,
     CreativeWorkflowOverview,
@@ -23,6 +24,7 @@ from app.api.schemas import (
     ResearchOverview,
     ResearchSourceSummary,
     ReviseConceptRequest,
+    StartChapterRequest,
     StartWorkflowRequest,
     WorkflowRunSummary,
 )
@@ -90,6 +92,57 @@ async def start_plot(
     """Create a run from the approved Story Bible and begin the master plot."""
 
     return WorkflowRunSummary(**engine.start_plot(project.layout.root, settings.data_dir))
+
+
+@router.get("/chapter", response_model=ChapterWorkflowOverview, summary="Read the chapter run")
+def chapter_overview(project: OpenProjectDep) -> ChapterWorkflowOverview:
+    """Return the latest chapter run, the approved bible and plan, and chapters."""
+
+    root = project.layout.root
+    bible = engine.latest_bible(root)
+    plan = engine.latest_plan(root)
+    return ChapterWorkflowOverview(
+        run=engine.latest_typed(root, engine.CHAPTER_WORKFLOW_TYPE),
+        plot=engine.plot_dict(plan) if plan else None,
+        bible=engine.bible_dict(bible) if bible else None,
+        chapters=engine.approved_chapters(root),
+    )
+
+
+@router.post(
+    "/chapter/start",
+    response_model=WorkflowRunSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start chapter production",
+)
+async def start_chapter_run(
+    project: OpenProjectDep, settings: SettingsDep, payload: StartChapterRequest
+) -> WorkflowRunSummary:
+    """Create a run for one chapter and build its story context."""
+
+    return WorkflowRunSummary(
+        **engine.start_chapter(
+            project.layout.root,
+            settings.data_dir,
+            chapter_number=payload.chapter_number,
+            word_count_target=payload.word_count_target,
+        )
+    )
+
+
+@router.post(
+    "/runs/{run_id}/approve-outline",
+    response_model=WorkflowRunSummary,
+    summary="Approve the detailed outline",
+)
+async def approve_outline_run(
+    project: OpenProjectDep, settings: SettingsDep, run_id: str
+) -> WorkflowRunSummary:
+    """Save the approved outline and write the chapter draft."""
+
+    return WorkflowRunSummary(
+        **engine.approve_outline(project.layout.root, settings.data_dir, run_id)
+    )
 
 
 @router.get("/research", response_model=ResearchOverview, summary="Read the research")

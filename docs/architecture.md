@@ -141,7 +141,7 @@ frontend/src/
 | 6 | Creative development workflows: stored steps, approval interrupts, resumable runs | ✅ Completed |
 | 7 | Research and Story Bible | ✅ Completed |
 | 8 | Plot architecture | ✅ Completed |
-| 9 | Chapter production | Planned |
+| 9 | Chapter production | ✅ Completed |
 | 10 | Editorial system | Planned |
 | 11 | Narrative memory | Planned |
 | 12 | Publishing (DOCX) | Planned |
