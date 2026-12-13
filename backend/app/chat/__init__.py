@@ -1,5 +1,5 @@
-"""Chat and attachment support for the Novellire interface."""
+"""Chat domain: conversations, messages, attachments and the reply stream."""
 
-from app.chat import providers, service
+from app.chat import service
 
-__all__ = ["providers", "service"]
+__all__ = ["service"]

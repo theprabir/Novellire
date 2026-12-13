@@ -495,37 +495,116 @@ export function stopAnswer(conversationId: string): Promise<{ stopping: boolean 
   );
 }
 
-// -- model connection ---------------------------------------------------------
+// -- model connections --------------------------------------------------------
 
-export interface ProviderSettings {
+export interface ModelProfile {
+  provider_id: string;
+  kind: string;
+  name: string;
   base_url: string;
   model: string;
+  charges_money: boolean;
   temperature: number;
   max_output_tokens: number;
-  timeout_seconds: number;
   has_api_key: boolean;
   configured: boolean;
 }
 
-export interface ProviderSettingsInput {
+export interface ModelRole {
+  role_id: string;
+  label: string;
+  phase: number;
+  available: boolean;
+}
+
+export interface ProviderPreset {
+  kind: string;
+  label: string;
   base_url: string;
-  model: string;
+  needs_key: boolean;
+  local: boolean;
+  charges_money: boolean;
+  note: string;
+}
+
+export interface UsageSummary {
+  today_requests: number;
+  today_tokens: number;
+  month_requests: number;
+  month_tokens: number;
+  tokens_are_estimated: boolean;
+}
+
+export interface ModelSettings {
+  providers: ModelProfile[];
+  active_provider_id: string | null;
+  free_only: boolean;
+  daily_request_limit: number | null;
+  assignments: Record<string, string>;
+  roles: ModelRole[];
+  presets: ProviderPreset[];
+  usage: UsageSummary;
+}
+
+export interface ProviderInput {
+  kind: string;
+  name?: string | null;
+  base_url?: string | null;
+  model?: string;
   api_key?: string | null;
+  charges_money?: boolean;
   temperature?: number;
   max_output_tokens?: number;
-  timeout_seconds?: number;
 }
 
-export function fetchProviderSettings(): Promise<ProviderSettings> {
-  return request<ProviderSettings>("/settings/provider");
+export interface ProviderUpdateInput {
+  name?: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string | null;
+  charges_money?: boolean;
+  temperature?: number;
+  max_output_tokens?: number;
 }
 
-export function saveProviderSettings(input: ProviderSettingsInput): Promise<ProviderSettings> {
-  return request<ProviderSettings>("/settings/provider", { method: "PUT", body: input });
+export interface RoutingInput {
+  active_provider_id: string | null;
+  free_only: boolean;
+  daily_request_limit: number | null;
+  assignments: Record<string, string | null>;
 }
 
-export function testProvider(): Promise<{ reachable: boolean; models: string[] }> {
-  return request<{ reachable: boolean; models: string[] }>("/settings/provider/test", {
-    method: "POST",
+export function fetchModels(): Promise<ModelSettings> {
+  return request<ModelSettings>("/models");
+}
+
+export function addProvider(input: ProviderInput): Promise<ModelSettings> {
+  return request<ModelSettings>("/models/providers", { method: "POST", body: input });
+}
+
+export function changeProvider(
+  providerId: string,
+  input: ProviderUpdateInput,
+): Promise<ModelSettings> {
+  return request<ModelSettings>(`/models/providers/${encodeURIComponent(providerId)}`, {
+    method: "PATCH",
+    body: input,
   });
+}
+
+export function removeProvider(providerId: string): Promise<ModelSettings> {
+  return request<ModelSettings>(`/models/providers/${encodeURIComponent(providerId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function testProvider(providerId: string): Promise<{ reachable: boolean; models: string[] }> {
+  return request<{ reachable: boolean; models: string[] }>(
+    `/models/providers/${encodeURIComponent(providerId)}/test`,
+    { method: "POST" },
+  );
+}
+
+export function saveRouting(input: RoutingInput): Promise<ModelSettings> {
+  return request<ModelSettings>("/models/routing", { method: "PUT", body: input });
 }

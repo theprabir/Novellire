@@ -213,33 +213,108 @@ class StopAnswerResponse(BaseModel):
     stopping: bool = Field(description="An answer was running and is now stopping.")
 
 
-class ProviderSettingsResponse(BaseModel):
-    """The saved model connection. The key itself is never returned."""
+# -- model connections --------------------------------------------------------
 
+
+class ModelProfileSummary(BaseModel):
+    """One saved model connection. The key itself is never returned."""
+
+    provider_id: str
+    kind: str
+    name: str
     base_url: str
     model: str
+    charges_money: bool = Field(description="The author marked this connection as paid.")
     temperature: float
     max_output_tokens: int
-    timeout_seconds: float
     has_api_key: bool
     configured: bool
 
 
-class ProviderSettingsUpdate(BaseModel):
-    """Body of ``PUT /api/settings/provider``."""
+class ModelRoleSummary(BaseModel):
+    """A writing task that can have its own model."""
 
-    base_url: str = Field(min_length=1, max_length=500)
+    role_id: str
+    label: str
+    phase: int
+    available: bool = Field(description="The task exists in this version.")
+
+
+class ProviderPresetSummary(BaseModel):
+    """A service type the author can add."""
+
+    kind: str
+    label: str
+    base_url: str
+    needs_key: bool
+    local: bool
+    charges_money: bool
+    note: str
+
+
+class UsageSummaryResponse(BaseModel):
+    """What Novellire counted for this month. It never reports money."""
+
+    today_requests: int
+    today_tokens: int
+    month_requests: int
+    month_tokens: int
+    tokens_are_estimated: bool = Field(
+        description="At least one count was estimated because the service did not report it."
+    )
+
+
+class ModelSettingsResponse(BaseModel):
+    """Response of every ``/api/models`` route: the whole model screen."""
+
+    providers: list[ModelProfileSummary] = Field(default_factory=list)
+    active_provider_id: str | None = None
+    free_only: bool = False
+    daily_request_limit: int | None = None
+    assignments: dict[str, str] = Field(default_factory=dict)
+    roles: list[ModelRoleSummary] = Field(default_factory=list)
+    presets: list[ProviderPresetSummary] = Field(default_factory=list)
+    usage: UsageSummaryResponse
+
+
+class ProviderCreateRequest(BaseModel):
+    """Body of ``POST /api/models/providers``."""
+
+    kind: str = Field(default="custom", max_length=40)
+    name: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
     model: str = Field(default="", max_length=200)
+    api_key: str | None = Field(default=None, max_length=400)
+    charges_money: bool | None = None
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    max_output_tokens: int = Field(default=2048, ge=1, le=32000)
+
+
+class ProviderUpdateRequest(BaseModel):
+    """Body of ``PATCH /api/models/providers/{id}``."""
+
+    name: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
     api_key: str | None = Field(
         default=None, description="Omit to keep the saved key, or send an empty string to clear it."
     )
-    temperature: float = Field(default=0.7, ge=0, le=2)
-    max_output_tokens: int = Field(default=2048, ge=1, le=32000)
-    timeout_seconds: float = Field(default=120, ge=5, le=600)
+    charges_money: bool | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=32000)
+
+
+class RoutingUpdateRequest(BaseModel):
+    """Body of ``PUT /api/models/routing``."""
+
+    active_provider_id: str | None = None
+    free_only: bool = False
+    daily_request_limit: int | None = Field(default=None, ge=1, le=1000)
+    assignments: dict[str, str | None] = Field(default_factory=dict)
 
 
 class ProviderTestResponse(BaseModel):
-    """Response of ``POST /api/settings/provider/test``."""
+    """Response of ``POST /api/models/providers/{id}/test``."""
 
     reachable: bool
     models: list[str] = Field(default_factory=list)

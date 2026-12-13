@@ -41,7 +41,6 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const FEATURE_PHASES: Record<string, string> = {
-  providers: "Phase 5",
   workflows: "Phase 6 onwards",
   manuscript_export: "Phase 12",
 };

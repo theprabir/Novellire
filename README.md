@@ -2,10 +2,10 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 4 of 13 complete — Chat interface. Current version `0.4.1`.**
+> **Status: Phase 5 of 13 complete — Model management. Current version `0.5.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
-> The chat needs one model connection, set in **Settings**. Without it Novellire keeps your message and says why it cannot answer. Story Bible, workflows and manuscript export are **not available yet**, and the interface says so explicitly.
+> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode and a daily request limit. Without a usable model Novellire keeps your message and says why it cannot answer. Story Bible, workflows and manuscript export are **not available yet**, and the interface says so explicitly.
 
 ---
 
@@ -35,9 +35,12 @@ Novellire is designed around three ideas:
 | ChatGPT-style conversations with saved history and streamed answers | ✅ Phase 4 |
 | Stop a running answer; the text so far is kept | ✅ Phase 4 |
 | Text attachments in a conversation | ✅ Phase 4 |
-| One OpenAI-compatible model connection (Ollama, LM Studio, OpenAI, OpenRouter) | ✅ Phase 4 |
-| Remove a saved API key from Settings | ✅ Phase 4 |
-| AI provider management (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | ⏳ Phase 5 |
+| Several saved model connections (Ollama, LM Studio, OpenAI, Gemini, OpenRouter, custom) | ✅ Phase 5 |
+| Keys kept on this computer, never in a novel folder, and removable | ✅ Phase 5 |
+| Connection test that lists the models the address offers | ✅ Phase 5 |
+| Free-only mode and a daily request limit, enforced before each call | ✅ Phase 5 |
+| Request and token usage for today and this month (no money totals) | ✅ Phase 5 |
+| A model choice for the chat, ready for the other writing tasks | ✅ Phase 5 |
 | Creative development workflows | ⏳ Phase 6 |
 | Research and Story Bible | ⏳ Phase 7 |
 | Plot architecture and chapter planning | ⏳ Phase 8 |

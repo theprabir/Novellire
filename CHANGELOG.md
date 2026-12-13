@@ -27,6 +27,76 @@ Rules:
 
 ---
 
+## [0.5.0] — Phase 5: Model management
+
+Novellire now keeps a list of model connections, each with its own address, model and optional key.
+The author can add, change, test and remove them, choose a free-only mode, set a daily request limit
+and see how many requests and tokens Novellire used. The chat uses the chosen connection. Phase 5 is
+complete.
+
+### Added — Backend (`backend/`)
+
+- Model registry (`app/models/`): saved connections in the application data folder, one model per
+  connection, keys kept out of every response and out of every novel folder. The Phase 4
+  `provider.json` file is moved into the new list on first read.
+- Model client (`app/models/client.py`): one OpenAI-compatible client for Ollama, LM Studio, OpenAI,
+  OpenRouter, Gemini's compatible endpoint and any other compatible service. It keeps token counts
+  when the service reports them.
+- Model routes: `GET /api/models` returns the whole model screen, `POST/PATCH/DELETE
+  /api/models/providers` change connections, `POST /api/models/providers/{id}/test` asks the address
+  for its models, and `PUT /api/models/routing` saves the default, the task choices and the limits.
+  Every change answers with the whole screen, so the interface never guesses.
+- Free-only mode and a daily request limit, enforced before any model call. A blocked call answers
+  with a plain sentence and keeps the author's message.
+- Usage counting (`app/models/usage.py`): requests and tokens for today and this month, stored on
+  this computer. A count the service did not report is marked as estimated.
+- `/api/info` reports `providers` as available.
+- Replaced the single Phase 4 connection routes (`/api/settings/provider`) with the model routes.
+
+### Added — Frontend (`frontend/`)
+
+- Settings screen for model connections: the saved list with name, service, address, model, key
+  state and charge mark; add, edit, remove, test, one-click model choice from the tested list, and
+  “Remove saved key”.
+- Model choices: the chat model (default connection or a named one), free-only mode and a daily
+  request limit, with a plain explanation of each.
+- Usage panel: requests and tokens today and this month, an honest note when a count is estimated,
+  and a statement that Novellire cannot show a money total.
+
+### Changed
+
+- Version bumped to `0.5.0` in `backend/pyproject.toml`, `backend/app/__init__.py`,
+  `frontend/package.json` and `frontend/package-lock.json`.
+- The chat now resolves its model through the model registry instead of a single saved file.
+
+### Tested
+
+- 169 backend tests pass, 1 skipped (POSIX permission bits do not apply on Windows); `ruff` clean.
+  New tests cover adding, changing and removing a connection, a key that is never returned and can
+  be cleared, the charge flag, the connection test, free-only blocking, the daily limit, a task with
+  its own connection, removal cleanup, unknown tasks and addresses, the Phase 4 file move, usage with
+  reported and estimated tokens, and a settings file that never enters a novel folder.
+- 29 frontend tests pass; `tsc --noEmit`, ESLint and the production build are clean.
+- Tried in the browser with a temporary novel and a stand-in model server: added a connection,
+  tested it (the address offered two models), chose one subject with a click, turned on free-only
+  mode, set a daily limit of one, sent a message that the stand-in answered, saw one request and its
+  tokens in the usage panel, and saw the plain “request limit” message instead of a second call.
+- Not tested against a real AI service: no key and no model server are available here, so the tests
+  use a stand-in model function.
+
+### Not yet available
+
+- Money totals and spending limits in currency. AI services do not report spending in a way
+  Novellire can trust, so it counts requests and tokens only.
+- Automatic checks of what a service charges. The author sets the charge mark on each connection;
+  free-only mode trusts that mark.
+- Model choices for writing tasks other than the chat, because those tasks start in Phase 6 and
+  later. The list of tasks and their stored choices are ready for them.
+- PDF and Word attachments, Story Bible, workflows, chapter production, editorial system, narrative
+  memory, manuscript export (Phases 6–12) and the Windows installer (Phase 13).
+
+---
+
 ## [0.4.1] — Phase 4: Stop a running answer, remove a saved key
 
 An author can stop an answer while it is being written, and the text that arrived is kept in the

@@ -8,10 +8,12 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
-from app.chat import providers, service
+from app.chat import service
 from app.context import AppRuntime, launch_folder_for
 from app.core.config import AppSettings
 from app.main import create_app
+from app.models import client as model_client
+from app.models import profiles, selection
 from fastapi.testclient import TestClient
 
 
@@ -34,8 +36,20 @@ def app_client(settings: AppSettings, launch_folder: Path) -> Iterator[TestClien
 
 @pytest.fixture()
 def configured(settings: AppSettings) -> AppSettings:
-    providers.save_provider(
-        settings.data_dir, providers.ProviderConfig(model="test-model")
+    profiles.save_registry(
+        settings.data_dir,
+        profiles.Registry(
+            providers=(
+                profiles.Profile(
+                    provider_id="test-provider",
+                    kind="custom",
+                    name="Test model",
+                    base_url="http://127.0.0.1:11434/v1",
+                    model="test-model",
+                ),
+            ),
+            active_provider_id="test-provider",
+        ),
     )
     return settings
 
@@ -45,13 +59,15 @@ def fake_model(monkeypatch: pytest.MonkeyPatch):
     prompts: list[list[dict[str, str]]] = []
 
     async def fake_stream(
-        config: providers.ProviderConfig, messages: list[dict[str, str]]
+        profile: profiles.Profile,
+        messages: list[dict[str, str]],
+        reported: model_client.StreamUsage | None = None,
     ) -> AsyncIterator[str]:
         prompts.append(messages)
         for piece in ["A ", "quiet ", "answer."]:
             yield piece
 
-    monkeypatch.setattr(providers, "stream_completion", fake_stream)
+    monkeypatch.setattr(model_client, "stream_completion", fake_stream)
     return prompts
 
 
@@ -248,49 +264,33 @@ def test_an_unsupported_attachment_is_refused_with_a_plain_reason(
     assert "PDF and Word attachments arrive in a later phase" in response.json()["error"]["message"]
 
 
-def test_the_model_connection_never_returns_the_key(
-    app_client: TestClient, tmp_data_dir: Path
+def test_a_message_is_refused_with_a_plain_reason_in_free_only_mode(
+    app_client: TestClient, settings: AppSettings
 ) -> None:
-    saved = app_client.put(
-        "/api/settings/provider",
-        json={
-            "base_url": "http://127.0.0.1:11434/v1",
-            "model": "qwen2.5:7b",
-            "api_key": "secret-value",
-        },
+    profiles.save_registry(
+        settings.data_dir,
+        profiles.Registry(
+            providers=(
+                profiles.Profile(
+                    provider_id="paid",
+                    kind="openai",
+                    name="OpenAI",
+                    base_url="https://api.openai.com/v1",
+                    model="gpt-4o-mini",
+                    api_key="key",
+                    charges_money=True,
+                ),
+            ),
+            active_provider_id="paid",
+            free_only=True,
+        ),
     )
+    conversation_id = start_conversation(app_client)
 
-    assert saved.status_code == 200
-    body = saved.json()
-    assert body["configured"] is True
-    assert body["has_api_key"] is True
-    assert "api_key" not in body
+    events = send(app_client, conversation_id, {"content": "Can you answer?"})
 
-    # Leaving the key out keeps the saved one.
-    app_client.put(
-        "/api/settings/provider",
-        json={"base_url": "http://127.0.0.1:11434/v1", "model": "llama3.1:8b"},
-    )
-    assert app_client.get("/api/settings/provider").json()["has_api_key"] is True
-
-    stored = (tmp_data_dir / providers.PROVIDER_FILE).read_text(encoding="utf-8")
-    assert "qwen2.5" not in stored
-    assert "llama3.1:8b" in stored
-
-    # An empty key removes the saved one.
-    cleared = app_client.put(
-        "/api/settings/provider",
-        json={
-            "base_url": "http://127.0.0.1:11434/v1",
-            "model": "llama3.1:8b",
-            "api_key": "",
-        },
-    )
-    assert cleared.json()["has_api_key"] is False
-    assert app_client.get("/api/settings/provider").json()["has_api_key"] is False
-    assert "secret-value" not in (tmp_data_dir / providers.PROVIDER_FILE).read_text(
-        encoding="utf-8"
-    )
+    assert [name for name, _ in events] == ["user", "error"]
+    assert "Free-only mode is on" in events[1][1]["message"]
 
 
 def test_stopping_an_answer_keeps_the_text_it_received(
@@ -300,12 +300,19 @@ def test_stopping_an_answer_keeps_the_text_it_received(
     fake_model: list,
 ) -> None:
     conversation_id = start_conversation(app_client)
-    config = providers.load_provider(configured.data_dir)
+    chosen = selection.select_for_role(configured.data_dir, "chat")
 
     async def run() -> list[dict]:
         stop = asyncio.Event()
         stream = service.reply_stream(
-            launch_folder, conversation_id, "Tell me more.", [], config, stop
+            launch_folder,
+            conversation_id,
+            "Tell me more.",
+            [],
+            chosen,
+            configured.data_dir,
+            "chat",
+            stop,
         )
         assert (await stream.__anext__())["event"] == "user"
         assert (await stream.__anext__())["event"] == "delta"
@@ -334,11 +341,17 @@ def test_an_aborted_answer_keeps_the_text_it_received(
     fake_model: list,
 ) -> None:
     conversation_id = start_conversation(app_client)
-    config = providers.load_provider(configured.data_dir)
+    chosen = selection.select_for_role(configured.data_dir, "chat")
 
     async def run() -> None:
         stream = service.reply_stream(
-            launch_folder, conversation_id, "Keep going.", [], config
+            launch_folder,
+            conversation_id,
+            "Keep going.",
+            [],
+            chosen,
+            configured.data_dir,
+            "chat",
         )
         await stream.__anext__()
         await stream.__anext__()
@@ -360,16 +373,4 @@ def test_stopping_when_no_answer_runs_says_so(app_client: TestClient) -> None:
     assert response.json() == {"stopping": False}
 
 
-def test_the_model_connection_can_be_tested(
-    app_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def fake_models(config: providers.ProviderConfig) -> list[str]:
-        return ["qwen2.5:7b", "llama3.1:8b"]
 
-    monkeypatch.setattr(providers, "list_models", fake_models)
-
-    response = app_client.post("/api/settings/provider/test")
-
-    assert response.status_code == 200
-    assert response.json()["reachable"] is True
-    assert response.json()["models"] == ["qwen2.5:7b", "llama3.1:8b"]

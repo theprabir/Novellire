@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.routes import backups, chat, projects, system
+from app.api.routes import backups, chat, models, projects, system
 
 api_router = APIRouter()
 api_router.include_router(system.router)
 api_router.include_router(projects.router)
 api_router.include_router(backups.router)
 api_router.include_router(chat.router)
+api_router.include_router(models.router)
 
 __all__ = ["api_router"]

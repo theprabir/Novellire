@@ -62,8 +62,8 @@ def test_info_reports_implementation_status_honestly(client: TestClient) -> None
     assert payload["implementation_status"]["health"] == "available"
     assert payload["implementation_status"]["projects"] == "available"
     assert payload["implementation_status"]["conversations"] == "available"
+    assert payload["implementation_status"]["providers"] == "available"
     # Delivered by later phases and therefore still marked as unavailable.
-    assert payload["implementation_status"]["providers"] == "under_development"
     assert payload["implementation_status"]["workflows"] == "under_development"
 
 

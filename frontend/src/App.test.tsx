@@ -22,7 +22,7 @@ const INFO: api.ApiInfoResponse = {
   implementation_status: {
     health: "available",
     conversations: "available",
-    providers: "under_development",
+    providers: "available",
     manuscript_export: "under_development",
   },
 };
@@ -81,14 +81,56 @@ function message(
   };
 }
 
-const PROVIDER: api.ProviderSettings = {
+const CONNECTION: api.ModelProfile = {
+  provider_id: "p1",
+  kind: "ollama",
+  name: "Local model",
   base_url: "http://127.0.0.1:11434/v1",
-  model: "test-model",
+  model: "qwen2.5:7b",
+  charges_money: false,
   temperature: 0.7,
   max_output_tokens: 2048,
-  timeout_seconds: 120,
   has_api_key: false,
   configured: true,
+};
+
+const MODEL_SETTINGS: api.ModelSettings = {
+  providers: [CONNECTION],
+  active_provider_id: "p1",
+  free_only: false,
+  daily_request_limit: null,
+  assignments: {},
+  roles: [
+    { role_id: "chat", label: "Chat with the writing assistant", phase: 4, available: true },
+    { role_id: "writing", label: "Chapter writing", phase: 9, available: false },
+  ],
+  presets: [
+    {
+      kind: "ollama",
+      label: "Ollama (on this computer)",
+      base_url: "http://127.0.0.1:11434/v1",
+      needs_key: false,
+      local: true,
+      charges_money: false,
+      note: "Runs on your computer. No key and no payment.",
+    },
+    {
+      kind: "openai",
+      label: "OpenAI",
+      base_url: "https://api.openai.com/v1",
+      needs_key: true,
+      local: false,
+      charges_money: true,
+      note: "Paid service. You need your own API key.",
+    },
+  ],
+  usage: {
+    today_requests: 2,
+    today_tokens: 120,
+    month_requests: 5,
+    month_tokens: 400,
+    tokens_are_estimated: true,
+  },
 };
 
 function mockAnswer(text: string) {
@@ -161,11 +203,14 @@ describe("App shell", () => {
     mockAnswer("A quiet answer.");
 
     vi.spyOn(api, "stopAnswer").mockResolvedValue({ stopping: false });
-    vi.spyOn(api, "fetchProviderSettings").mockResolvedValue(PROVIDER);
-    vi.spyOn(api, "saveProviderSettings").mockResolvedValue(PROVIDER);
+    vi.spyOn(api, "fetchModels").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "addProvider").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "changeProvider").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "removeProvider").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "saveRouting").mockResolvedValue(MODEL_SETTINGS);
     vi.spyOn(api, "testProvider").mockResolvedValue({
       reachable: true,
-      models: ["test-model"],
+      models: ["qwen2.5:7b", "llama3.1:8b"],
     });
   });
 
@@ -305,46 +350,103 @@ describe("App shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("removes the saved API key from the settings view", async () => {
+  it("shows the saved connections and the counted usage", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
-    vi.mocked(api.fetchProviderSettings).mockResolvedValue({ ...PROVIDER, has_api_key: true });
-    vi.mocked(api.saveProviderSettings).mockResolvedValue({ ...PROVIDER, has_api_key: false });
 
     render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Remove saved key" }));
+
+    expect(await screen.findByText("Local model")).toBeInTheDocument();
+    expect(screen.getAllByText(/qwen2\.5:7b/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Requests this month")).toBeInTheDocument();
+    expect(screen.getByText(/Some token counts are estimates/)).toBeInTheDocument();
+  });
+
+  it("adds a cloud connection with its own key", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add a model connection" }));
+    await userEvent.selectOptions(screen.getByLabelText("Service"), "openai");
+    await userEvent.type(screen.getByLabelText("Model"), "gpt-4o-mini");
+    await userEvent.type(screen.getByLabelText(/API key/), "sk-test");
+    await userEvent.click(screen.getByRole("button", { name: "Save connection" }));
 
     await waitFor(() =>
-      expect(api.saveProviderSettings).toHaveBeenCalledWith({
-        base_url: "http://127.0.0.1:11434/v1",
-        model: "test-model",
-        api_key: "",
-      }),
+      expect(api.addProvider).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "openai",
+          base_url: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          api_key: "sk-test",
+          charges_money: true,
+        }),
+      ),
+    );
+    expect(await screen.findByText(/Connection saved/)).toBeInTheDocument();
+  });
+
+  it("removes the saved key of a connection", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchModels).mockResolvedValue({
+      ...MODEL_SETTINGS,
+      providers: [{ ...CONNECTION, name: "Cloud model", has_api_key: true }],
+    });
+    vi.mocked(api.changeProvider).mockResolvedValue({
+      ...MODEL_SETTINGS,
+      providers: [{ ...CONNECTION, name: "Cloud model" }],
+    });
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove saved key of Cloud model" }),
+    );
+
+    await waitFor(() =>
+      expect(api.changeProvider).toHaveBeenCalledWith("p1", { api_key: "" }),
     );
     expect(
       await screen.findByText(/The saved API key was removed/),
     ).toBeInTheDocument();
   });
 
-  it("saves the model connection from the settings view", async () => {
+  it("saves the chat model choice and free-only mode", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 
     render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-    await userEvent.clear(await screen.findByLabelText("Model name"));
-    await userEvent.type(screen.getByLabelText("Model name"), "qwen2.5:7b");
-    await userEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    await userEvent.selectOptions(await screen.findByLabelText("Chat model"), "p1");
+    await userEvent.click(screen.getByLabelText(/Free-only mode/));
+    await userEvent.click(screen.getByRole("button", { name: "Save choices" }));
 
     await waitFor(() =>
-      expect(api.saveProviderSettings).toHaveBeenCalledWith({
-        base_url: "http://127.0.0.1:11434/v1",
-        model: "qwen2.5:7b",
-        api_key: undefined,
+      expect(api.saveRouting).toHaveBeenCalledWith({
+        active_provider_id: "p1",
+        free_only: true,
+        daily_request_limit: null,
+        assignments: { chat: "p1" },
       }),
     );
-    expect(await screen.findByText(/Saved\. The chat now uses this connection/)).toBeInTheDocument();
+    expect(await screen.findByText("Model choices saved.")).toBeInTheDocument();
+  });
+
+  it("tests a saved connection and lists the models it offers", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Test Local model" }));
+
+    await waitFor(() => expect(api.testProvider).toHaveBeenCalledWith("p1"));
+    expect(await screen.findByText(/Local model works/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "llama3.1:8b" })).toBeInTheDocument();
   });
 
   it("names unfinished features honestly", async () => {
@@ -356,7 +458,8 @@ describe("App shell", () => {
 
     const featureList = await screen.findByRole("list", { name: /feature availability/i });
     expect(featureList).toHaveTextContent("Conversations and chat historyAvailable");
-    expect(featureList).toHaveTextContent("AI providers and modelsUnder development (Phase 5)");
+    expect(featureList).toHaveTextContent("AI providers and modelsAvailable");
+    expect(featureList).toHaveTextContent("Manuscript export (DOCX)Under development (Phase 12)");
   });
 
   it("explains an unreachable backend instead of showing fake data", async () => {

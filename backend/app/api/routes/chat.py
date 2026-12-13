@@ -24,13 +24,11 @@ from app.api.schemas import (
     ConversationRequest,
     ConversationSummary,
     ConversationUpdateRequest,
-    ProviderSettingsResponse,
-    ProviderSettingsUpdate,
-    ProviderTestResponse,
     SendMessageRequest,
     StopAnswerResponse,
 )
-from app.chat import providers, service
+from app.chat import service
+from app.models import selection as model_selection
 
 router = APIRouter(tags=["chat"])
 
@@ -158,7 +156,7 @@ async def send_message(
     """Store the message and stream the assistant answer as server-sent events."""
 
     root = project.layout.root
-    config = providers.load_provider(settings.data_dir)
+    chosen = model_selection.select_for_role(settings.data_dir, "chat")
     stop = asyncio.Event()
     _running[conversation_id] = stop
 
@@ -169,7 +167,9 @@ async def send_message(
                 conversation_id,
                 payload.content,
                 payload.attachment_ids,
-                config,
+                chosen,
+                settings.data_dir,
+                "chat",
                 stop,
             ):
                 yield _server_event(event)
@@ -234,57 +234,6 @@ def download_attachment(project: OpenProjectDep, attachment_id: str) -> FileResp
     if not path.is_file():
         raise service.AttachmentError("That attachment file is missing from the novel folder.")
     return FileResponse(path, filename=filename)
-
-
-# -- model connection ---------------------------------------------------------
-
-
-@router.get(
-    "/settings/provider",
-    response_model=ProviderSettingsResponse,
-    summary="Read the model connection",
-)
-def read_provider(settings: SettingsDep) -> ProviderSettingsResponse:
-    """Describe the saved model connection. The key itself is never returned."""
-
-    config = providers.load_provider(settings.data_dir)
-    return ProviderSettingsResponse(**config.public())
-
-
-@router.put(
-    "/settings/provider",
-    response_model=ProviderSettingsResponse,
-    summary="Change the model connection",
-)
-def write_provider(
-    settings: SettingsDep, payload: ProviderSettingsUpdate
-) -> ProviderSettingsResponse:
-    """Save the address, model and optional key used by the chat interface."""
-
-    current = providers.load_provider(settings.data_dir)
-    updated = providers.ProviderConfig(
-        base_url=payload.base_url.strip(),
-        model=payload.model.strip(),
-        api_key=current.api_key if payload.api_key is None else payload.api_key.strip(),
-        temperature=payload.temperature,
-        max_output_tokens=payload.max_output_tokens,
-        timeout_seconds=payload.timeout_seconds,
-    )
-    providers.save_provider(settings.data_dir, updated)
-    return ProviderSettingsResponse(**updated.public())
-
-
-@router.post(
-    "/settings/provider/test",
-    response_model=ProviderTestResponse,
-    summary="Test the model connection",
-)
-async def test_provider(settings: SettingsDep) -> ProviderTestResponse:
-    """Ask the configured provider for its model list."""
-
-    config = providers.load_provider(settings.data_dir)
-    models = await providers.list_models(config)
-    return ProviderTestResponse(reachable=True, models=models)
 
 
 __all__ = ["router"]

@@ -36,9 +36,10 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Logging | `logging` + rotating files | Phase 1 ✅ |
 | Persistence | SQLite (SQLAlchemy/SQLModel) | Phase 3 ✅ |
 | Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events and stoppable | Phase 4 ✅ |
-| Model link | One OpenAI-compatible connection (Ollama, LM Studio, OpenAI, OpenRouter) | Phase 4 ✅ |
+| Model link | One OpenAI-compatible client for every service | Phase 4 ✅ |
+| Model management | Saved connections, keys, per-task choices, free-only mode, daily limit, usage counts | Phase 5 ✅ |
 | Workflows | LangGraph-style stateful graph, checkpoints in SQLite | Phases 6-10 |
-| AI providers | Full provider abstraction (Gemini, OpenAI, OpenRouter, Ollama, LM Studio) | Phase 5 |
+
 | Documents | python-docx | Phase 12 |
 
 ## 3. Installation data versus project data
@@ -66,6 +67,7 @@ backend/
 │   ├── __main__.py           # `python -m app` development server
 │   ├── asgi.py               # ASGI entry point (`app.asgi:app`)
 │   ├── main.py               # create_app(): the only place the app is assembled
+│   ├── models/               # provider registry, model client, task choices, usage
 │   ├── middleware.py         # LocalOnlyMiddleware (local-first trust policy)
 │   ├── api/
 │   │   ├── dependencies.py   # SettingsDep, RuntimeDep, API version
@@ -101,11 +103,10 @@ Design choices worth knowing:
 ```text
 frontend/src/
 ├── main.tsx                     # React entry point
-├── App.tsx                      # Phase 1 application shell
+├── App.tsx                      # application shell: chat, project, settings
 ├── styles.css                   # editorial design system (light/dark tokens)
-├── ui/                          # ConnectionBadge, HealthDetails, Panel, ThemeSwitcher,
-│                                # WorkspacePlaceholder (+ their tests)
-├── hooks/                       # use-connection, use-theme
+├── ui/                          # chat, sidebar, context panel, settings, project panels
+├── hooks/                       # connection, theme, project, conversations
 ├── services/client.ts           # typed API client
 └── test/setup.ts                # Vitest + Testing Library environment
 ```
@@ -130,7 +131,7 @@ frontend/src/
 | 2 | CLI (`novellire`), folder detection, projects, locking, launcher | ✅ Completed |
 | 3 | Persistence: SQLite, migrations, metadata, backups, import/export | ✅ Completed |
 | 4 | Chat interface: conversations, streaming, attachments, contextual panel | ✅ Completed |
-| 5 | Model management: providers, registry, per-agent assignment, keys, free-only | Planned |
+| 5 | Model management: provider registry, keys, per-task choices, free-only, usage | ✅ Completed |
 | 6 | Creative development workflows | Planned |
 | 7 | Research and Story Bible | Planned |
 | 8 | Plot architecture | Planned |

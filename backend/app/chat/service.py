@@ -18,11 +18,14 @@ from typing import Any
 from fastapi import UploadFile, status
 from sqlmodel import select
 
-from app.chat import providers
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
 from app.database.models import Attachment, Conversation, Message
 from app.database.session import session_scope
+from app.models import client as model_client
+from app.models.profiles import Profile
+from app.models.selection import Selection
+from app.models.usage import estimate_tokens, record
 from app.projects.layout import ProjectLayout
 
 logger = get_logger("chat.service")
@@ -371,12 +374,52 @@ def _store_partial(root: Path, conversation_id: str, parts: list[str]) -> dict[s
         return None
 
 
+def _count_usage(
+    prompt: list[dict[str, str]],
+    parts: list[str],
+    reported: model_client.StreamUsage,
+) -> tuple[int, int, bool]:
+    """Return prompt tokens, answer tokens and whether a count was estimated."""
+
+    prompt_tokens = reported.prompt_tokens
+    if prompt_tokens is None:
+        prompt_tokens = sum(estimate_tokens(message["content"]) for message in prompt)
+    completion_tokens = reported.completion_tokens
+    if completion_tokens is None:
+        completion_tokens = estimate_tokens("".join(parts)) if parts else 0
+    return prompt_tokens, completion_tokens, not reported.reported
+
+
+def _record_usage(
+    data_dir: Path,
+    profile: Profile,
+    role: str,
+    prompt: list[dict[str, str]],
+    parts: list[str],
+    reported: model_client.StreamUsage,
+    outcome: str,
+) -> None:
+    prompt_tokens, completion_tokens, estimated = _count_usage(prompt, parts, reported)
+    record(
+        data_dir,
+        role=role,
+        provider_id=profile.provider_id,
+        model=profile.model,
+        outcome=outcome,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        estimated=estimated,
+    )
+
+
 async def reply_stream(
     root: Path,
     conversation_id: str,
     content: str,
     attachment_ids: list[str],
-    config: providers.ProviderConfig,
+    selection: Selection,
+    data_dir: Path,
+    role: str = "chat",
     stop: asyncio.Event | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Answer one user message and stream the reply.
@@ -392,11 +435,13 @@ async def reply_stream(
     )
     yield {"event": "user", "data": {"message": user_message}}
 
-    if not config.configured:
+    profile = selection.profile
+    if profile is None or selection.reason:
         yield {
             "event": "error",
             "data": {
-                "message": "No AI model is connected yet. Add a model connection in Settings, "
+                "message": selection.reason
+                or "No AI model is connected yet. Add a model connection in Settings, "
                 "then send the message again. Your message is saved."
             },
         }
@@ -405,21 +450,26 @@ async def reply_stream(
     prompt = build_prompt(root, conversation_id)
     parts: list[str] = []
     stopped = False
+    reported = model_client.StreamUsage()
     try:
-        async for delta in providers.stream_completion(config, prompt):
+        async for delta in model_client.stream_completion(profile, prompt, reported):
             if stop is not None and stop.is_set():
                 stopped = True
                 break
             parts.append(delta)
             yield {"event": "delta", "data": {"text": delta}}
     except NovellireError as exc:
+        _record_usage(data_dir, profile, role, prompt, parts, reported, "error")
         yield {"event": "error", "data": {"message": exc.message}}
+        return
     except (asyncio.CancelledError, GeneratorExit):
         # The window closed or the request was aborted: keep what arrived.
         _store_partial(root, conversation_id, parts)
+        _record_usage(data_dir, profile, role, prompt, parts, reported, "cancelled")
         raise
 
     if stopped:
+        _record_usage(data_dir, profile, role, prompt, parts, reported, "stopped")
         message = _store_partial(root, conversation_id, parts)
         if message is None:
             yield {
@@ -433,6 +483,7 @@ async def reply_stream(
         yield {"event": "stopped", "data": {"message": message}}
         return
 
+    _record_usage(data_dir, profile, role, prompt, parts, reported, "done")
     answer = "".join(parts).strip()
     if not answer:
         yield {
