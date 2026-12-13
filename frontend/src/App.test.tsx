@@ -24,6 +24,8 @@ const INFO: api.ApiInfoResponse = {
     conversations: "available",
     providers: "available",
     workflows: "available",
+    research: "available",
+    story_bible: "available",
     manuscript_export: "under_development",
   },
 };
@@ -62,11 +64,71 @@ function developmentRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowR
     direction: null,
     revisions: [],
     concept_id: null,
+    bible_id: null,
+    waiting_for: null,
+    research_sources: [],
+    research_notes: [],
     problem: null,
     started_at: "2026-01-01T12:00:00Z",
     completed_at: null,
     ...overrides,
   };
+}
+
+const CONCEPT: api.StoryConcept = {
+  concept_id: "concept-1",
+  title: "The Last Light",
+  logline: "A keeper must stop a murder she read about.",
+  summary: "# The Last Light",
+  genre: "Mystery",
+  status: "approved",
+  version: 1,
+  created_at: "2026-01-01T12:00:00Z",
+};
+
+const PREVIOUS_OVERVIEW = "Previous overview text about the keeper.";
+
+const PREVIOUS_BIBLE: api.StoryBible = {
+  bible_id: "bible-1",
+  title: "The Last Light",
+  overview: PREVIOUS_OVERVIEW,
+  research_dossier: "Previous dossier text.",
+  characters: [
+    {
+      name: "Elin Marek",
+      role: "Protagonist",
+      background: "Former mainland clerk",
+    },
+  ],
+  world: {
+    locations: [{ name: "Gull Rock Light", description: "A granite tower." }],
+    rules: [{ name: "The diary rule", description: "One true entry each night." }],
+  },
+  relationships: [],
+  timeline: [],
+  concept_id: "concept-1",
+  status: "approved",
+  version: 1,
+  created_at: "2026-01-01T12:00:00Z",
+};
+
+function bibleRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
+  return developmentRun({
+    workflow_type: "research_and_story_bible",
+    current_step: "scenario",
+    waiting_for: "research",
+    steps: [
+      workflowStep("scenario", "Research plan", "done", "## Topics\n- Lighthouse watches"),
+      workflowStep("dossier", "Research dossier", "pending"),
+      workflowStep("characters", "Characters", "pending"),
+      workflowStep("world", "World", "pending"),
+      workflowStep("relationships", "Relationships", "pending"),
+      workflowStep("timeline", "Timeline", "pending"),
+      workflowStep("overview", "Overview", "pending"),
+      workflowStep("approval", "Your approval", "pending"),
+    ],
+    ...overrides,
+  });
 }
 
 const PROJECT: api.ProjectResponse = {
@@ -264,6 +326,33 @@ describe("App shell", () => {
     vi.spyOn(api, "reviseConcept").mockResolvedValue(developmentRun());
     vi.spyOn(api, "retryWorkflowRun").mockResolvedValue(developmentRun());
     vi.spyOn(api, "cancelWorkflowRun").mockResolvedValue(developmentRun({ status: "cancelled" }));
+    vi.spyOn(api, "fetchBibleWorkflow").mockResolvedValue({ run: null, concept: null, bible: null });
+    vi.spyOn(api, "fetchResearch").mockResolvedValue({
+      sources: [],
+      notes: [],
+      concept: null,
+      bible: null,
+    });
+    vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "addResearchSource").mockResolvedValue({
+      source_id: "source-1",
+      title: "Island lighthouse records",
+      url: "https://example.test/lights",
+      authors: null,
+      publication_date: null,
+      source_type: "web",
+      reliability: null,
+      notes: "Watch routines.",
+      created_at: "2026-01-01T12:00:00Z",
+    });
+    vi.spyOn(api, "addResearchNote").mockResolvedValue({
+      note_id: "note-1",
+      source_id: "source-1",
+      topic: "Fog signals",
+      content: "Signals sound during fog at regular intervals.",
+      created_at: "2026-01-01T12:00:00Z",
+    });
   });
 
   afterEach(() => {
@@ -589,6 +678,133 @@ describe("App shell", () => {
         logline: "A keeper must stop a murder she read about.",
       }),
     );
+  });
+
+  it("starts the bible from the approved concept and adds research at the pause", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchBibleWorkflow).mockResolvedValue({
+      run: null,
+      concept: CONCEPT,
+      bible: null,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Research and Story Bible" }),
+    );
+    expect(await screen.findByText("The Last Light", { exact: false })).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start research and Story Bible" }),
+    );
+    await waitFor(() => expect(api.startBibleWorkflow).toHaveBeenCalled());
+
+    vi.mocked(api.fetchBibleWorkflow).mockResolvedValue({
+      run: bibleRun(),
+      concept: CONCEPT,
+      bible: null,
+    });
+    vi.mocked(api.fetchResearch).mockResolvedValue({
+      sources: [],
+      notes: [],
+      concept: CONCEPT,
+      bible: null,
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Research and Story Bible" }));
+    expect(await screen.findByText(/Add your research/)).toBeInTheDocument();
+    expect(screen.getByText(/Lighthouse watches/)).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Source title"), "Island lighthouse records");
+    await userEvent.click(screen.getByRole("button", { name: "Add source" }));
+    await waitFor(() =>
+      expect(api.addResearchSource).toHaveBeenCalledWith({
+        title: "Island lighthouse records",
+        url: null,
+        authors: null,
+        source_type: "web",
+        reliability: null,
+        notes: null,
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Continue with this research" }));
+    await waitFor(() => expect(api.continueBible).toHaveBeenCalledWith("run-1", ""));
+  });
+
+  it("keeps the previous bible visible while a new run is open, failed, or cancelled", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    const runCases: Array<[string, api.WorkflowRun]> = [
+      ["waiting_author", bibleRun({ status: "waiting_author" })],
+      ["failed", bibleRun({ status: "failed", problem: "A step failed." })],
+      ["cancelled", bibleRun({ status: "cancelled" })],
+    ];
+
+    for (const [label, run] of runCases) {
+      vi.mocked(api.fetchBibleWorkflow).mockResolvedValue({
+        run,
+        concept: CONCEPT,
+        bible: PREVIOUS_BIBLE,
+      });
+      vi.mocked(api.fetchResearch).mockResolvedValue({
+        sources: [],
+        notes: [],
+        concept: CONCEPT,
+        bible: PREVIOUS_BIBLE,
+      });
+
+      const view = render(<App />);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Research and Story Bible" }),
+      );
+
+      expect(
+        await screen.findByText(/Approved Story Bible: The Last Light/),
+        label,
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Previous overview text about the keeper\./), label).toBeInTheDocument();
+      expect(screen.getAllByText(/Previous overview text about the keeper\./), label).toHaveLength(1);
+      expect(screen.getByText("Gull Rock Light"), label).toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it("does not repeat the overview text when the open run shows the same text", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    const run = bibleRun({
+      status: "waiting_author",
+      current_step: "approval",
+      steps: [
+        workflowStep("scenario", "Research plan", "done", "## Topics"),
+        workflowStep("overview", "Story Bible overview", "done", PREVIOUS_OVERVIEW),
+        workflowStep("approval", "Your approval", "pending"),
+      ],
+    });
+    vi.mocked(api.fetchBibleWorkflow).mockResolvedValue({
+      run,
+      concept: CONCEPT,
+      bible: PREVIOUS_BIBLE,
+    });
+    vi.mocked(api.fetchResearch).mockResolvedValue({
+      sources: [],
+      notes: [],
+      concept: CONCEPT,
+      bible: PREVIOUS_BIBLE,
+    });
+
+    render(<App />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Research and Story Bible" }),
+    );
+
+    expect(
+      await screen.findByText(/Approved Story Bible: The Last Light/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/Previous overview text about the keeper\./),
+    ).toHaveLength(1);
+    expect(screen.getByText("Gull Rock Light")).toBeInTheDocument();
   });
 
   it("explains an unreachable backend instead of showing fake data", async () => {

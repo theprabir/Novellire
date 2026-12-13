@@ -11,9 +11,16 @@ from fastapi import APIRouter, status
 
 from app.api.dependencies import OpenProjectDep, SettingsDep
 from app.api.schemas import (
+    AddResearchNoteRequest,
+    AddResearchSourceRequest,
     ApproveConceptRequest,
+    BibleWorkflowOverview,
     ChooseDirectionRequest,
+    ContinueBibleRequest,
     CreativeWorkflowOverview,
+    ResearchNoteSummary,
+    ResearchOverview,
+    ResearchSourceSummary,
     ReviseConceptRequest,
     StartWorkflowRequest,
     WorkflowRunSummary,
@@ -41,6 +48,111 @@ def read_run(project: OpenProjectDep, run_id: str) -> WorkflowRunSummary:
     """Return one run with every stored step result."""
 
     return WorkflowRunSummary(**engine.get_run(project.layout.root, run_id))
+
+
+@router.get("/bible", response_model=BibleWorkflowOverview, summary="Read the bible run")
+def bible_overview(project: OpenProjectDep) -> BibleWorkflowOverview:
+    """Return the latest research run, the approved concept and the bible, if any."""
+
+    root = project.layout.root
+    bible = engine.latest_bible(root)
+    return BibleWorkflowOverview(
+        run=engine.latest_typed(root, engine.BIBLE_WORKFLOW_TYPE),
+        concept=engine.approved_concept(root),
+        bible=engine.bible_dict(bible) if bible else None,
+    )
+
+
+@router.get("/research", response_model=ResearchOverview, summary="Read the research")
+def research_overview(project: OpenProjectDep) -> ResearchOverview:
+    """Return the author's recorded sources and notes, with concept and bible."""
+
+    root = project.layout.root
+    data = engine.get_research(root)
+    return ResearchOverview(
+        sources=[ResearchSourceSummary(**item) for item in data["sources"]],
+        notes=[ResearchNoteSummary(**item) for item in data["notes"]],
+        concept=data["concept"],
+        bible=data["bible"],
+    )
+
+
+@router.post(
+    "/research/sources",
+    response_model=ResearchSourceSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a research source",
+)
+def add_source(
+    project: OpenProjectDep, payload: AddResearchSourceRequest
+) -> ResearchSourceSummary:
+    """Save a source the author found."""
+
+    result = engine.add_research_source(
+        project.layout.root,
+        title=payload.title,
+        url=payload.url or "",
+        authors=payload.authors or "",
+        source_type=payload.source_type,
+        reliability=payload.reliability or "",
+        notes=payload.notes or "",
+    )
+    return ResearchSourceSummary(**result)
+
+
+@router.post(
+    "/research/notes",
+    response_model=ResearchNoteSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a research note",
+)
+def add_note(
+    project: OpenProjectDep, payload: AddResearchNoteRequest
+) -> ResearchNoteSummary:
+    """Save a note the author wrote."""
+
+    result = engine.add_research_note(
+        project.layout.root,
+        run_id=payload.run_id,
+        source_id=payload.source_id,
+        topic=payload.topic,
+        content=payload.content,
+    )
+    return ResearchNoteSummary(**result)
+
+
+@router.post(
+    "/bible/start",
+    response_model=WorkflowRunSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start research and Story Bible",
+)
+async def start_bible(
+    project: OpenProjectDep, settings: SettingsDep
+) -> WorkflowRunSummary:
+    """Create a run from the approved concept and begin the research plan."""
+
+    return WorkflowRunSummary(**engine.start_bible(project.layout.root, settings.data_dir))
+
+
+@router.post(
+    "/runs/{run_id}/continue-bible",
+    response_model=WorkflowRunSummary,
+    summary="Continue after adding research",
+)
+async def continue_bible_run(
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    run_id: str,
+    payload: ContinueBibleRequest,
+) -> WorkflowRunSummary:
+    """Save the author's research pause and write the dossier."""
+
+    return WorkflowRunSummary(
+        **engine.continue_bible(
+            project.layout.root, settings.data_dir, run_id, note=payload.note
+        )
+    )
 
 
 @router.post(

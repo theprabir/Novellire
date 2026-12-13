@@ -620,6 +620,26 @@ export interface WorkflowStep {
   attempts: number;
 }
 
+export interface ResearchSource {
+  source_id: string;
+  title: string;
+  url: string | null;
+  authors: string | null;
+  publication_date: string | null;
+  source_type: string;
+  reliability: string | null;
+  notes: string | null;
+  created_at: string | null;
+}
+
+export interface ResearchNote {
+  note_id: string;
+  source_id: string | null;
+  topic: string;
+  content: string;
+  created_at: string | null;
+}
+
 export interface WorkflowRun {
   run_id: string;
   workflow_type: string;
@@ -634,6 +654,10 @@ export interface WorkflowRun {
   direction: string | null;
   revisions: string[];
   concept_id: string | null;
+  bible_id: string | null;
+  waiting_for: string | null;
+  research_sources: ResearchSource[];
+  research_notes: ResearchNote[];
   problem: string | null;
   started_at: string;
   completed_at: string | null;
@@ -708,4 +732,76 @@ export function cancelWorkflowRun(runId: string): Promise<WorkflowRun> {
   return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
   });
+}
+
+// -- research and Story Bible workflow --------------------------------------
+
+export interface StoryBible {
+  bible_id: string;
+  title: string;
+  overview: string;
+  research_dossier: string;
+  characters: Record<string, string | null>[];
+  world: {
+    locations?: Record<string, string | null>[];
+    rules?: Record<string, string | null>[];
+  };
+  relationships: Record<string, string | null>[];
+  timeline: Record<string, string | null>[];
+  concept_id: string | null;
+  status: string;
+  version: number;
+  created_at: string;
+}
+
+export interface BibleOverview {
+  run: WorkflowRun | null;
+  concept: StoryConcept | null;
+  bible: StoryBible | null;
+}
+
+export interface ResearchOverview {
+  sources: ResearchSource[];
+  notes: ResearchNote[];
+  concept: StoryConcept | null;
+  bible: StoryBible | null;
+}
+
+export function fetchBibleWorkflow(): Promise<BibleOverview> {
+  return request<BibleOverview>("/workflows/bible");
+}
+
+export function fetchResearch(): Promise<ResearchOverview> {
+  return request<ResearchOverview>("/workflows/research");
+}
+
+export function startBibleWorkflow(): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/bible/start", { method: "POST", body: {} });
+}
+
+export function continueBible(runId: string, note: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/continue-bible`, {
+    method: "POST",
+    body: { note },
+  });
+}
+
+export function addResearchSource(input: {
+  title: string;
+  url: string | null;
+  authors: string | null;
+  source_type: string;
+  reliability: string | null;
+  notes: string | null;
+}): Promise<ResearchSource> {
+  return request<ResearchSource>("/workflows/research/sources", { method: "POST", body: input });
+}
+
+export function addResearchNote(input: {
+  run_id: string | null;
+  source_id: string | null;
+  topic: string;
+  content: string;
+}): Promise<ResearchNote> {
+  return request<ResearchNote>("/workflows/research/notes", { method: "POST", body: input });
 }

@@ -1,5 +1,5 @@
 /**
- * The creative development run of the open novel.
+ * A guided workflow run of the open novel.
  *
  * Every step is stored by the backend, so this hook only reads and sends
  * author decisions. While a step runs, it asks the backend again until the run
@@ -9,76 +9,73 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  addResearchNote,
+  addResearchSource,
   approveConcept,
   cancelWorkflowRun,
   chooseDirection,
+  continueBible,
   describeError,
+  fetchBibleWorkflow,
   fetchCreativeWorkflow,
+  fetchResearch,
   retryWorkflowRun,
   reviseConcept,
+  startBibleWorkflow,
   startCreativeWorkflow,
+  type BibleOverview,
   type CreativeOverview,
+  type ResearchOverview,
   type StartWorkflowInput,
   type WorkflowRun,
 } from "../services/client.ts";
 
-export interface CreativeWorkflow {
-  overview: CreativeOverview | null;
+/** How often the screen asks the backend while a step is running. */
+const POLL_MS = 1500;
+
+interface RunState<T> {
+  data: T | null;
+  run: WorkflowRun | null;
   loading: boolean;
   busy: boolean;
   problem: string | null;
   refresh: () => Promise<void>;
-  start: (input: StartWorkflowInput) => Promise<boolean>;
-  choose: (direction: string, note: string) => Promise<boolean>;
-  approve: (title: string, logline: string) => Promise<boolean>;
-  revise: (note: string) => Promise<boolean>;
+  act: (action: () => Promise<unknown>) => Promise<boolean>;
   retry: () => Promise<boolean>;
   cancel: () => Promise<boolean>;
+  revise: (note: string) => Promise<boolean>;
 }
 
-/** How often the screen asks the backend while a step is running. */
-const POLL_MS = 1500;
-
-export function useCreativeWorkflow(projectId: string | null): CreativeWorkflow {
-  const [overview, setOverview] = useState<CreativeOverview | null>(null);
+/** Load, poll and act on one workflow. `load` fetches the screen's overview. */
+function useRun<T>(
+  projectId: string | null,
+  load: () => Promise<T>,
+  runOf: (data: T | null) => WorkflowRun | null,
+): RunState<T> {
+  const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const busyRef = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!projectId) return;
     try {
-      setOverview(await fetchCreativeWorkflow());
+      setData(await load());
       setProblem(null);
     } catch (error) {
       setProblem(describeError(error));
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, load]);
 
   useEffect(() => {
-    if (!projectId) return;
-    let cancelled = false;
-    fetchCreativeWorkflow()
-      .then((result) => {
-        if (cancelled) return;
-        setOverview(result);
-        setProblem(null);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setProblem(describeError(error));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
+    void Promise.resolve().then(refresh);
+  }, [refresh]);
 
-  const run = overview?.run ?? null;
+  const run = runOf(data);
   const working = run !== null && (run.status === "running" || run.active);
   const stepSignature = run ? run.steps.map((step) => step.status).join(",") : "";
 
@@ -97,37 +94,123 @@ export function useCreativeWorkflow(projectId: string | null): CreativeWorkflow 
     };
   }, [projectId, working, refresh, stepSignature]);
 
-  async function perform(action: () => Promise<WorkflowRun>): Promise<boolean> {
-    if (busy) return false;
+  const act = useCallback(async (action: () => Promise<unknown>): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setProblem(null);
     try {
-      const result = await action();
-      setOverview((current) => ({ run: result, concept: current?.concept ?? null }));
+      await action();
       await refresh();
       return true;
     } catch (error) {
       setProblem(describeError(error));
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  }
+  }, [refresh]);
 
   const runId = run?.run_id ?? "";
 
   return {
-    overview,
+    data,
+    run,
     loading,
     busy,
     problem,
     refresh,
-    start: (input) => perform(() => startCreativeWorkflow(input)),
-    choose: (direction, note) => perform(() => chooseDirection(runId, direction, note)),
+    act,
+    retry: () => act(() => retryWorkflowRun(runId)),
+    cancel: () => act(() => cancelWorkflowRun(runId)),
+    revise: (note) => act(() => reviseConcept(runId, note)),
+  };
+}
+
+export interface CreativeWorkflow extends Omit<RunState<CreativeOverview>, "data"> {
+  overview: CreativeOverview | null;
+  start: (input: StartWorkflowInput) => Promise<boolean>;
+  choose: (direction: string, note: string) => Promise<boolean>;
+  approve: (title: string, logline: string) => Promise<boolean>;
+}
+
+export function useCreativeWorkflow(projectId: string | null): CreativeWorkflow {
+  const state = useRun(projectId, fetchCreativeWorkflow, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+  return {
+    ...state,
+    overview: state.data,
+    start: (input) => state.act(() => startCreativeWorkflow(input)),
+    choose: (direction, note) => state.act(() => chooseDirection(runId, direction, note)),
     approve: (title, logline) =>
-      perform(() => approveConcept(runId, { title, logline })),
-    revise: (note) => perform(() => reviseConcept(runId, note)),
-    retry: () => perform(() => retryWorkflowRun(runId)),
-    cancel: () => perform(() => cancelWorkflowRun(runId)),
+      state.act(() => approveConcept(runId, { title, logline })),
+  };
+}
+
+export interface BibleWorkflow extends Omit<RunState<BibleOverview>, "data"> {
+  overview: BibleOverview | null;
+  research: ResearchOverview | null;
+  start: () => Promise<boolean>;
+  continueBible: (note: string) => Promise<boolean>;
+  approve: () => Promise<boolean>;
+  addSource: (input: {
+    title: string;
+    url: string;
+    authors: string;
+    source_type: string;
+    reliability: string;
+    notes: string;
+  }) => Promise<boolean>;
+  addNote: (input: { topic: string; content: string; sourceId: string }) => Promise<boolean>;
+}
+
+/** Research and Story Bible run, with the research lists loaded beside it. */
+export function useBibleWorkflow(projectId: string | null): BibleWorkflow {
+  const [research, setResearch] = useState<ResearchOverview | null>(null);
+
+  const load = useCallback(async () => {
+    const bible = await fetchBibleWorkflow();
+    fetchResearch()
+      .then(setResearch)
+      .catch(() => setResearch(null));
+    return bible;
+  }, []);
+
+  const state = useRun(projectId, load, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+
+  return {
+    ...state,
+    overview: state.data,
+    research: research ?? {
+      sources: state.run?.research_sources ?? [],
+      notes: state.run?.research_notes ?? [],
+      concept: state.data?.concept ?? null,
+      bible: state.data?.bible ?? null,
+    },
+    start: () => state.act(() => startBibleWorkflow()),
+    continueBible: (note) => state.act(() => continueBible(runId, note)),
+    approve: () => state.act(() => approveConcept(runId, {})),
+    addSource: (input) =>
+      state.act(() =>
+        addResearchSource({
+          title: input.title,
+          url: input.url.trim() || null,
+          authors: input.authors.trim() || null,
+          source_type: input.source_type,
+          reliability: input.reliability.trim() || null,
+          notes: input.notes.trim() || null,
+        }),
+      ),
+    addNote: (input) =>
+      state.act(() =>
+        addResearchNote({
+          run_id: runId || null,
+          source_id: input.sourceId || null,
+          topic: input.topic,
+          content: input.content,
+        }),
+      ),
   };
 }

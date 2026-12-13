@@ -27,6 +27,49 @@ Rules:
 
 ---
 
+## [0.7.0] — Phase 7: Research and Story Bible
+
+Novellire can now build the Story Bible from the approved concept. A second guided workflow plans the
+research, pauses while the author adds sources and notes, then writes the dossier, characters, world,
+relationships and timeline. Only the author approval saves the bible as canon — as records, as
+characters, locations, rules, relationships and timeline entries, and as files under `StoryBible/`.
+Every step is a saved checkpoint, so a closed window never loses the work. Phase 7 is complete.
+
+### Added — Backend (`backend/`)
+
+- Workflow engine: the `research_and_story_bible` workflow with eight steps — research plan, dossier,
+  characters, world, relationships, timeline, overview and the author approval. Each model step uses
+  the model chosen for the research task.
+- Approval interrupt: the run pauses after the research plan until the author adds sources and notes,
+  and after the overview until the author approves. Approval is the only action that writes a
+  `StoryBibleRecord` and the approved canon rows; asking for changes rewrites every step after the plan
+  with the author note.
+- Stored bible tables: `StoryBibleRecord` joins the novel database when a novel is opened. Research
+  sources and notes use the existing research tables.
+- Approval files: the dossier, premise, overview and timeline, one file per character and location,
+  one rules file and one relationships file under `StoryBible/`.
+- Workflow routes: `GET /api/workflows/bible`, `POST /api/workflows/bible/start`,
+  `POST /api/workflows/runs/{id}/continue-bible`, `GET /api/workflows/research`,
+  `POST /api/workflows/research/sources` and `POST /api/workflows/research/notes`.
+- `/api/info` reports `research` and `story_bible` as available.
+- The `research` task role is available in the model choices.
+
+### Added — Frontend (`frontend/`)
+
+- “Research and Story Bible” view: the approved concept, the step list with real statuses, the research
+  plan, the source and note forms, every written section and the approval card.
+- Author controls: add a source, add a note, continue with this research, approve the bible, ask for
+  changes, stop a run and continue a stopped run. While a step runs, the screen asks the backend every
+  1.5 s and shows what is running.
+
+### Tested
+
+- Backend tests cover starting without a concept, the research pause, adding a source and a note,
+  writing every section, approving the bible (records, canon rows and files), and asking for changes.
+- Frontend tests cover starting from the approved concept, the research pause and adding a source.
+
+---
+
 ## [0.6.0] — Phase 6: Creative development workflows
 
 Novellire now has its first guided workflow. The author writes an idea; Novellire proposes four

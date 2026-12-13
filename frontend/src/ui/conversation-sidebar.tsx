@@ -9,7 +9,7 @@ import { useState } from "react";
 
 import type { ConversationSummary } from "../services/client.ts";
 
-export type View = "chat" | "development" | "project" | "settings";
+export type View = "chat" | "development" | "bible" | "project" | "settings";
 
 interface ConversationSidebarProps {
   projectName: string;
@@ -148,6 +148,14 @@ export function ConversationSidebar({
           onClick={() => onView("development")}
         >
           Creative development
+        </button>
+        <button
+          type="button"
+          className="sidebar__nav-item"
+          aria-current={view === "bible" ? "page" : undefined}
+          onClick={() => onView("bible")}
+        >
+          Research and Story Bible
         </button>
         <button
           type="button"

@@ -12,34 +12,12 @@ import type { StoryConcept, WorkflowRun } from "../services/client.ts";
 import { formatDateTime } from "./format.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
+import { STATUS_LABEL, RunPanel, RevisionsPanel } from "./run-panels.tsx";
 
 interface WorkflowViewProps {
   projectId: string;
   projectName: string;
 }
-
-const STATUS_LABEL: Record<string, string> = {
-  running: "Working",
-  waiting_author: "Waiting for you",
-  completed: "Complete",
-  failed: "Stopped",
-  cancelled: "Cancelled",
-};
-
-const STEP_MARK: Record<string, string> = {
-  done: "✓",
-  running: "●",
-  failed: "!",
-  stopped: "■",
-  pending: "○",
-};
-
-const STEP_STATE: Record<string, string> = {
-  done: "Done",
-  running: "Running",
-  failed: "Failed",
-  stopped: "Stopped",
-};
 
 function stepOutput(run: WorkflowRun, key: string): string {
   return run.steps.find((step) => step.step_key === key)?.output ?? "";
@@ -386,8 +364,6 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
   const showStart = !run || starting;
   const waiting = run?.status === "waiting_author" ? run.current_step : null;
   const working = run !== null && (run.status === "running" || run.active);
-  const currentTitle =
-    run?.steps.find((step) => step.step_key === run.current_step)?.title ?? "the next step";
 
   return (
     <section className="workflow" aria-label="Creative development">
@@ -447,77 +423,14 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
               </button>
             </div>
 
-            <Panel title="Steps">
-              <ol className="steps">
-                {run.steps.map((step) => (
-                  <li key={step.step_key} className={`step step--${step.status}`}>
-                    <span className="step__mark" aria-hidden="true">
-                      {STEP_MARK[step.status] ?? "○"}
-                    </span>
-                    <span className="step__title">{step.title}</span>
-                    <span className="step__state muted">
-                      {STEP_STATE[step.status] ??
-                        (waiting === step.step_key ? "Waiting for you" : "Not started")}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              {working ? (
-                <div className="panel__actions">
-                  <p className="muted" role="status">
-                    Working on “{currentTitle}”…
-                  </p>
-                  <button
-                    type="button"
-                    className="button button--danger button--small"
-                    onClick={() => void workflow.cancel()}
-                    disabled={workflow.busy}
-                  >
-                    Stop the run
-                  </button>
-                </div>
-              ) : null}
-              {run.status === "failed" ? (
-                <div className="panel__actions">
-                  <p className="muted">{run.problem}</p>
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={() => void workflow.retry()}
-                    disabled={workflow.busy}
-                  >
-                    {workflow.busy ? "Starting…" : "Try again"}
-                  </button>
-                </div>
-              ) : null}
-              {run.status === "cancelled" ? (
-                <div className="panel__actions">
-                  <p className="muted">
-                    This run is stopped. The work done so far is still saved in the novel.
-                  </p>
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={() => void workflow.retry()}
-                    disabled={workflow.busy}
-                  >
-                    {workflow.busy ? "Starting…" : "Continue the run"}
-                  </button>
-                </div>
-              ) : null}
-            </Panel>
+            <RunPanel
+              run={run}
+              busy={workflow.busy}
+              onRetry={() => void workflow.retry()}
+              onCancel={() => void workflow.cancel()}
+            />
 
-            {run.revisions.length > 0 ? (
-              <Panel title="Your change requests">
-                <ul className="facts">
-                  {run.revisions.map((item) => (
-                    <li key={item}>
-                      <span className="facts__value">{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </Panel>
-            ) : null}
+            <RevisionsPanel run={run} />
 
             {waiting === "brainstorm" ? (
               <DirectionChoice

@@ -38,7 +38,7 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events and stoppable | Phase 4 ✅ |
 | Model link | One OpenAI-compatible client for every service | Phase 4 ✅ |
 | Model management | Saved connections, keys, per-task choices, free-only mode, daily limit, usage counts | Phase 5 ✅ |
-| Workflows | Stored step graph with checkpoints in SQLite and approval interrupts | Phase 6 ✅ |
+| Research and Story Bible | Stored steps, research pause, approval writes canon and files | Phase 7 ✅ |
 
 | Documents | python-docx | Phase 12 |
 
@@ -138,7 +138,7 @@ frontend/src/
 | 4 | Chat interface: conversations, streaming, attachments, contextual panel | ✅ Completed |
 | 5 | Model management: provider registry, keys, per-task choices, free-only, usage | ✅ Completed |
 | 6 | Creative development workflows: stored steps, approval interrupts, resumable runs | ✅ Completed |
-| 7 | Research and Story Bible | Planned |
+| 7 | Research and Story Bible | ✅ Completed |
 | 8 | Plot architecture | Planned |
 | 9 | Chapter production | Planned |
 | 10 | Editorial system | Planned |

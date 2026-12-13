@@ -334,6 +334,30 @@ class WorkflowStepSummary(BaseModel):
     attempts: int = 0
 
 
+class ResearchSourceSummary(BaseModel):
+    """A source the author recorded for the research."""
+
+    source_id: str
+    title: str
+    url: str | None = None
+    authors: str | None = None
+    publication_date: str | None = None
+    source_type: str
+    reliability: str | None = None
+    notes: str | None = None
+    created_at: datetime | None = None
+
+
+class ResearchNoteSummary(BaseModel):
+    """A note the author recorded for the research."""
+
+    note_id: str
+    source_id: str | None = None
+    topic: str
+    content: str
+    created_at: datetime | None = None
+
+
 class WorkflowRunSummary(BaseModel):
     """A creative development run, as the author sees it."""
 
@@ -350,6 +374,10 @@ class WorkflowRunSummary(BaseModel):
     direction: str | None = None
     revisions: list[str] = Field(default_factory=list)
     concept_id: str | None = None
+    bible_id: str | None = None
+    waiting_for: str | None = None
+    research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
+    research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
     problem: str | None = Field(default=None, description="A plain reason when a step failed.")
     started_at: datetime
     completed_at: datetime | None = None
@@ -373,6 +401,67 @@ class CreativeWorkflowOverview(BaseModel):
 
     run: WorkflowRunSummary | None = None
     concept: ConceptSummary | None = None
+
+
+class StoryBibleSummary(BaseModel):
+    """An approved Story Bible. Only author approval creates one."""
+
+    bible_id: str
+    title: str
+    overview: str
+    research_dossier: str
+    characters: list[dict] = Field(default_factory=list)
+    world: dict = Field(default_factory=dict)
+    relationships: list[dict] = Field(default_factory=list)
+    timeline: list[dict] = Field(default_factory=list)
+    concept_id: str | None = None
+    status: str
+    version: int
+    created_at: datetime
+
+
+class BibleWorkflowOverview(BaseModel):
+    """Response of ``GET /api/workflows/bible``."""
+
+    run: WorkflowRunSummary | None = None
+    concept: ConceptSummary | None = None
+    bible: StoryBibleSummary | None = None
+
+
+class ResearchOverview(BaseModel):
+    """Response of ``GET /api/workflows/research``."""
+
+    sources: list[ResearchSourceSummary] = Field(default_factory=list)
+    notes: list[ResearchNoteSummary] = Field(default_factory=list)
+    concept: ConceptSummary | None = None
+    bible: StoryBibleSummary | None = None
+
+
+class AddResearchSourceRequest(BaseModel):
+    """Body of ``POST /api/workflows/research/sources``."""
+
+    title: str = Field(min_length=1, max_length=200)
+    url: str | None = Field(default=None, max_length=500)
+    authors: str | None = Field(default=None, max_length=500)
+    source_type: str = Field(default="web", max_length=30)
+    reliability: str | None = Field(default=None, max_length=20)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class AddResearchNoteRequest(BaseModel):
+    """Body of ``POST /api/workflows/research/notes``."""
+
+    run_id: str | None = None
+    source_id: str | None = None
+    topic: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ContinueBibleRequest(BaseModel):
+    """Body of ``POST /api/workflows/runs/{id}/continue-bible``."""
+
+    note: str = Field(default="", max_length=2000)
+
 
 
 class StartWorkflowRequest(BaseModel):

@@ -404,6 +404,29 @@ class StoryConcept(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class StoryBibleRecord(SQLModel, table=True):
+    """An author-approved Story Bible. Only approval writes this record."""
+
+    __tablename__ = "story_bibles"
+
+    bible_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    run_id: str | None = Field(default=None, max_length=64)
+    concept_id: str | None = Field(default=None, max_length=64)
+    title: str = Field(max_length=200)
+    overview: str
+    research_dossier: str
+    characters_data: str | None = Field(default=None)  # JSON list
+    world_data: str | None = Field(default=None)  # JSON list of locations and rules
+    relationships_data: str | None = Field(default=None)  # JSON list
+    timeline_data: str | None = Field(default=None)  # JSON list
+    status: str = Field(default="approved", max_length=20)
+    version: int = Field(default=1)
+    is_approved: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class AuditReport(SQLModel, table=True):
     """Structured audit findings."""
 
@@ -526,6 +549,7 @@ def get_all_models() -> list[type[SQLModel]]:
         WorkflowRun,
         WorkflowStep,
         StoryConcept,
+        StoryBibleRecord,
         AuditReport,
         ResearchSource,
         ResearchNote,

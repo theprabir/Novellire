@@ -22,6 +22,7 @@ import { NovelOverview } from "./ui/novel-overview";
 import { NovelWelcome } from "./ui/novel-welcome";
 import { TransferPanel } from "./ui/transfer-panel";
 import { WorkflowView } from "./ui/workflow-view";
+import { BibleView } from "./ui/bible-view";
 import { useBackendConnection } from "./hooks/use-connection";
 import { useConversations } from "./hooks/use-conversations";
 import { useProject } from "./hooks/use-project";
@@ -38,6 +39,8 @@ const FEATURE_LABELS: Record<string, string> = {
   conversations: "Conversations and chat history",
   providers: "AI providers and models",
   workflows: "Writing workflows and approvals",
+  research: "Research and dossiers",
+  story_bible: "Story Bible",
   manuscript_export: "Manuscript export (DOCX)",
 };
 
@@ -283,6 +286,14 @@ export function App() {
             {view === "development" ? (
               <WorkflowView
                 key={project.project.id}
+                projectId={project.project.id}
+                projectName={project.project.name}
+              />
+            ) : null}
+
+            {view === "bible" ? (
+              <BibleView
+                key={`bible-${project.project.id}`}
                 projectId={project.project.id}
                 projectName={project.project.name}
               />

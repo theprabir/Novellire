@@ -103,6 +103,50 @@ class FakeModel:
             )
         elif "independent creative critic" in text:
             answer = "1. High — The keeper's motive is thin.\n2. Medium — The island feels empty."
+        elif "plan the research this novel needs" in text:
+            answer = (
+                "## Topics\n- Lighthouse watches and fog signals: "
+                "verify procedures."
+            )
+        elif "write the research dossier" in text:
+            answer = (
+                "## Lighthouse watches\nThe keeper works night watches. "
+                "Still to check: fog signal timing."
+            )
+        elif "develop the Story Bible characters" in text:
+            answer = (
+                "## Character: Mara Ellison\nRole: Protagonist\nAge: 34\n"
+                "Appearance: Tall, weathered hands\nPersonality: Stubborn\n"
+                "Background: Former mainland clerk\nMotivations: Prevent the murder\n"
+                "Goals: Keep the light\nFears: Being blamed\nSecrets: Reads the diary nightly\n"
+                "Speech patterns: Short sentences\nBehaviour: Rituals at dusk\n"
+                "Arc: Trusts others\n\n"
+                "## Character: Tomas Reed\nRole: Antagonist\nAge: 51\n"
+                "Appearance: Grey beard\nPersonality: Patient\nBackground: Island ferryman\n"
+                "Motivations: Silence\nGoals: Remove the keeper\nFears: The diary\nSecrets: None\n"
+                "Speech patterns: Soft\nBehaviour: Watches the light\nArc: Exposed"
+            )
+        elif "build the Story Bible world" in text:
+            answer = (
+                "## Location: Blackrock Island\nDescription: A rocky island with one lighthouse.\n"
+                "Type: Island\n\n## Rule: The diary rule\nCategory: Mystery\n"
+                "Description: The diary describes murders before they happen."
+            )
+        elif "describe the relationships between" in text:
+            answer = (
+                "## Relationship: Mara Ellison and Tomas Reed\nType: Suspicion\n"
+                "Status: Current\nDescription: Mara suspects Tomas of knowing about the diary."
+            )
+        elif "write the story timeline" in text:
+            answer = (
+                "## Timeline: The diary is found\nDate: Year 1, spring\n"
+                "Description: Mara finds the diary in the lamp room."
+            )
+        elif "one-page overview of this Story Bible" in text:
+            answer = (
+                "The Last Light follows Mara on Blackrock Island. "
+                "Open questions: who wrote the diary?"
+            )
         else:
             answer = "Premise strength: 4/5. Verdict: Ready to develop."
         for piece in answer.split(" "):
@@ -366,4 +410,135 @@ def test_the_workflow_tasks_can_use_their_own_model(client: TestClient) -> None:
     assert roles["concept"]["available"] is True
     assert roles["critique"]["available"] is True
     assert roles["validation"]["available"] is True
+    assert roles["research"]["available"] is True
     assert roles["writing"]["available"] is False
+
+
+def approve_concept(client: TestClient) -> dict:
+    run = to_approval(client)
+    approved = client.post(
+        f"/api/workflows/runs/{run['run_id']}/approve",
+        json={"title": "The Last Light", "logline": "A keeper must stop a murder she read about."},
+    )
+    assert approved.status_code == 200, approved.text
+    return approved.json()
+
+
+def start_bible(client: TestClient) -> dict:
+    response = client.post("/api/workflows/bible/start")
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_bible_needs_an_approved_concept(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    response = app_client.post("/api/workflows/bible/start")
+
+    assert response.status_code == 409
+    assert "concept" in response.json()["error"]["message"].lower()
+
+
+def test_bible_pauses_for_research_then_approval_stores_canon(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_concept(app_client)
+    run = start_bible(app_client)
+    waiting = waiting_at(app_client, run["run_id"], "scenario")
+
+    assert waiting["workflow_type"] == "research_and_story_bible"
+    assert waiting["status"] == "waiting_author"
+    assert waiting.get("waiting_for") == "research"
+    assert step(waiting, "dossier")["status"] == "pending"
+
+    source = app_client.post(
+        "/api/workflows/research/sources",
+        json={
+            "title": "Island lighthouse records",
+            "url": "https://example.test/lights",
+            "source_type": "web",
+            "reliability": "high",
+            "notes": "Watch routines.",
+        },
+    )
+    assert source.status_code == 201, source.text
+    note = app_client.post(
+        "/api/workflows/research/notes",
+        json={
+            "run_id": run["run_id"],
+            "source_id": source.json()["source_id"],
+            "topic": "Fog signals",
+            "content": "Signals sound during fog at regular intervals.",
+        },
+    )
+    assert note.status_code == 201, note.text
+
+    research = app_client.get("/api/workflows/research")
+    assert research.status_code == 200, research.text
+    assert research.json()["sources"][0]["title"] == "Island lighthouse records"
+    assert research.json()["notes"][0]["topic"] == "Fog signals"
+
+    continued = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/continue-bible", json={"note": ""}
+    )
+    assert continued.status_code == 200, continued.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    bible_steps = (
+        "scenario", "dossier", "characters", "world", "relationships",
+        "timeline", "overview",
+    )
+    for key in bible_steps:
+        assert step(ready, key)["status"] == "done", key
+        assert step(ready, key)["output"], key
+    dossier_text = " ".join(
+        message["content"]
+        for prompt in fake_model.prompts
+        for message in prompt
+        if "research dossier" in message["content"].lower()
+    )
+    assert "Fog signals" in dossier_text
+
+    approved = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/approve", json={}
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "completed"
+    assert approved.json()["bible_id"]
+
+    overview = app_client.get("/api/workflows/bible").json()
+    bible = overview["bible"]
+    assert bible["title"] == "The Last Light"
+    assert bible["characters"][0]["name"] == "Mara Ellison"
+    assert bible["world"]["locations"][0]["name"] == "Blackrock Island"
+    assert bible["world"]["rules"][0]["name"] == "The diary rule"
+    assert bible["relationships"][0]["type"] == "Suspicion"
+    assert bible["timeline"][0]["title"] == "The diary is found"
+
+    assert (launch_folder / "StoryBible" / "characters" / "mara-ellison.md").is_file()
+    assert (launch_folder / "StoryBible" / "research" / "dossier.md").is_file()
+    assert (launch_folder / "StoryBible" / "timeline.md").is_file()
+
+
+def test_bible_revise_rewrites_after_the_plan(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_concept(app_client)
+    run = start_bible(app_client)
+    waiting_at(app_client, run["run_id"], "scenario")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/continue-bible", json={})
+    waiting_at(app_client, run["run_id"], "approval")
+    prompts_before = len(fake_model.prompts)
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise", json={"note": "Make Mara younger."}
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    assert ready["revisions"] == ["Make Mara younger."]
+    assert len(fake_model.prompts) > prompts_before
+    assert app_client.get("/api/workflows/bible").json()["bible"] is None

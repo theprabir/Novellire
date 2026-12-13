@@ -58,7 +58,8 @@ export function ContextPanel({ project, conversation }: ContextPanelProps) {
           ))}
         </ul>
         <p className="muted context__note">
-          These folders stay in the novel folder. Their own panels open in Phase 7 and later.
+          These folders stay in the novel folder. Research and the Story Bible have their own
+          screen in the sidebar.
         </p>
       </section>
     </aside>

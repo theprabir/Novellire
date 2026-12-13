@@ -44,7 +44,7 @@ ROLES: tuple[AgentRole, ...] = (
     AgentRole("concept", "Concept development", 6, True),
     AgentRole("critique", "Creative critique", 6, True),
     AgentRole("validation", "Idea validation", 6, True),
-    AgentRole("research", "Research", 7, False),
+    AgentRole("research", "Research", 7, True),
     AgentRole("plot", "Plot architecture", 8, False),
     AgentRole("chapter_planning", "Chapter planning", 9, False),
     AgentRole("writing", "Chapter writing", 9, False),
