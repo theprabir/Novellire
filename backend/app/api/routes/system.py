@@ -34,7 +34,7 @@ _IMPLEMENTATION_STATUS: dict[str, str] = {
     "project_restoration": "available",
     "conversations": "available",
     "providers": "available",
-    "workflows": "under_development",
+    "workflows": "available",
     "manuscript_export": "under_development",
     "backup": "available",
     "import_export": "available",

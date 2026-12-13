@@ -242,6 +242,10 @@ class ProjectManager:
 
         if not database_exists(root):
             init_database(root)
+        else:
+            # Add tables a newer Novellire added. ``create_all`` never touches
+            # an existing table or its data.
+            init_database(root)
         ensure_project_record(root)
 
         project = OpenProject(

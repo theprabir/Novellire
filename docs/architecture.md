@@ -38,7 +38,7 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events and stoppable | Phase 4 ✅ |
 | Model link | One OpenAI-compatible client for every service | Phase 4 ✅ |
 | Model management | Saved connections, keys, per-task choices, free-only mode, daily limit, usage counts | Phase 5 ✅ |
-| Workflows | LangGraph-style stateful graph, checkpoints in SQLite | Phases 6-10 |
+| Workflows | Stored step graph with checkpoints in SQLite and approval interrupts | Phase 6 ✅ |
 
 | Documents | python-docx | Phase 12 |
 
@@ -68,6 +68,7 @@ backend/
 │   ├── asgi.py               # ASGI entry point (`app.asgi:app`)
 │   ├── main.py               # create_app(): the only place the app is assembled
 │   ├── models/               # provider registry, model client, task choices, usage
+│   ├── workflows/            # creative development prompts and the stored step engine
 │   ├── middleware.py         # LocalOnlyMiddleware (local-first trust policy)
 │   ├── api/
 │   │   ├── dependencies.py   # SettingsDep, RuntimeDep, API version
@@ -105,8 +106,8 @@ frontend/src/
 ├── main.tsx                     # React entry point
 ├── App.tsx                      # application shell: chat, project, settings
 ├── styles.css                   # editorial design system (light/dark tokens)
-├── ui/                          # chat, sidebar, context panel, settings, project panels
-├── hooks/                       # connection, theme, project, conversations
+├── ui/                          # chat, workflow, sidebar, context panel, settings, project panels
+├── hooks/                       # connection, theme, project, conversations, workflow
 ├── services/client.ts           # typed API client
 └── test/setup.ts                # Vitest + Testing Library environment
 ```
@@ -120,8 +121,12 @@ frontend/src/
   themes swap token values, so components need no theme-specific code.
 - **Light polling.** The connection hook polls every 15 s, never runs two requests concurrently and
   cancels on unmount — appropriate for the modest target hardware.
-- **Honest gap.** The sidebar lists only the views that exist (chat, project and backups, settings).
-  A feature that is not built is named as under development in the feature list; nothing is faked.
+- **Honest gap.** The sidebar lists only the views that exist (chat, creative development, project
+  and backups, settings). A feature that is not built is named as under development in the feature
+  list; nothing is faked.
+- **Workflow view.** The creative development screen sends an author action and then reads the
+  stored run again; it never invents a step result. While a step runs it polls every 1.5 s, and every
+  step it shows comes from the novel database, so closing the window loses nothing.
 
 ## 6. Roadmap mapping
 
@@ -132,7 +137,7 @@ frontend/src/
 | 3 | Persistence: SQLite, migrations, metadata, backups, import/export | ✅ Completed |
 | 4 | Chat interface: conversations, streaming, attachments, contextual panel | ✅ Completed |
 | 5 | Model management: provider registry, keys, per-task choices, free-only, usage | ✅ Completed |
-| 6 | Creative development workflows | Planned |
+| 6 | Creative development workflows: stored steps, approval interrupts, resumable runs | ✅ Completed |
 | 7 | Research and Story Bible | Planned |
 | 8 | Plot architecture | Planned |
 | 9 | Chapter production | Planned |

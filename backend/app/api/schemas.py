@@ -320,6 +320,90 @@ class ProviderTestResponse(BaseModel):
     models: list[str] = Field(default_factory=list)
 
 
+# -- creative development workflow ---------------------------------------------
+
+
+class WorkflowStepSummary(BaseModel):
+    """One step of a workflow run and its stored result."""
+
+    step_key: str
+    title: str
+    status: str
+    output: str | None = None
+    error: str | None = None
+    attempts: int = 0
+
+
+class WorkflowRunSummary(BaseModel):
+    """A creative development run, as the author sees it."""
+
+    run_id: str
+    workflow_type: str
+    status: str = Field(description="running, waiting_author, completed, failed or cancelled")
+    current_step: str | None = None
+    active: bool = Field(description="A step is running in this Novellire instance right now.")
+    steps: list[WorkflowStepSummary] = Field(default_factory=list)
+    idea: str
+    genre: str | None = None
+    tone: str | None = None
+    notes: str | None = None
+    direction: str | None = None
+    revisions: list[str] = Field(default_factory=list)
+    concept_id: str | None = None
+    problem: str | None = Field(default=None, description="A plain reason when a step failed.")
+    started_at: datetime
+    completed_at: datetime | None = None
+
+
+class ConceptSummary(BaseModel):
+    """An approved story concept. Only author approval creates one."""
+
+    concept_id: str
+    title: str
+    logline: str
+    summary: str
+    genre: str | None = None
+    status: str
+    version: int
+    created_at: datetime
+
+
+class CreativeWorkflowOverview(BaseModel):
+    """Response of ``GET /api/workflows/creative``."""
+
+    run: WorkflowRunSummary | None = None
+    concept: ConceptSummary | None = None
+
+
+class StartWorkflowRequest(BaseModel):
+    """Body of ``POST /api/workflows/creative/start``."""
+
+    idea: str = Field(min_length=1, max_length=8000)
+    genre: str = Field(default="", max_length=100)
+    tone: str = Field(default="", max_length=100)
+    notes: str = Field(default="", max_length=2000)
+
+
+class ChooseDirectionRequest(BaseModel):
+    """Body of ``POST /api/workflows/runs/{id}/choose``."""
+
+    direction: str = Field(min_length=1, max_length=2000)
+    note: str = Field(default="", max_length=2000)
+
+
+class ApproveConceptRequest(BaseModel):
+    """Body of ``POST /api/workflows/runs/{id}/approve``."""
+
+    title: str | None = Field(default=None, max_length=200)
+    logline: str | None = Field(default=None, max_length=500)
+
+
+class ReviseConceptRequest(BaseModel):
+    """Body of ``POST /api/workflows/runs/{id}/revise``."""
+
+    note: str = Field(min_length=1, max_length=2000)
+
+
 # -- backups, export and import ---------------------------------------------
 
 

@@ -103,6 +103,7 @@ exports/
 playwright-report/
 test-results/
 coverage/
+MyNovel/
 
 # --- Packaging / installer output -------------------------------------------
 installer/out/

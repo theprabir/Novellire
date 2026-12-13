@@ -27,6 +27,56 @@ Rules:
 
 ---
 
+## [0.6.0] — Phase 6: Creative development workflows
+
+Novellire now has its first guided workflow. The author writes an idea; Novellire proposes four
+directions, develops the chosen one into a story concept, reviews it as a critic, validates it and
+stops for the author's approval. Only an approval stores the concept in the novel. Every step is a
+checkpoint in the novel database, so a closed window or a restarted application never loses the
+work: the author continues from the saved step. Phase 6 is complete.
+
+### Added — Backend (`backend/`)
+
+- Workflow engine (`app/workflows/`): the `creative_development` workflow with five steps —
+  brainstorming, concept development, creative critique, idea validation and the author's approval.
+  The prompts state plainly that the author is the creative director and that no answer changes the
+  story by itself.
+- Stored checkpoints: `WorkflowRun`, `WorkflowStep` and `StoryConcept` tables. Each step keeps its
+  status, its Markdown result, its attempts and a plain error message. Starting a novel now creates
+  any missing table, so existing novels gain the new tables when they are opened.
+- Approval interrupt: the run pauses after brainstorming until the author chooses a direction and
+  after validation until the author approves. Approval is the only action that writes a
+  `StoryConcept` record; asking for changes rewrites the concept, critique and validation with the
+  author's note.
+- Workflow routes: `GET /api/workflows/creative`, `POST /api/workflows/creative/start`, and
+  `POST /api/workflows/runs/{id}/choose|approve|revise|retry|cancel`. Each model call uses the model
+  chosen for its task and is counted in the usage totals.
+- A failed step keeps the earlier results and answers with a plain reason; `retry` continues from the
+  first unfinished step, which is also how a run resumes after a restart.
+- `/api/info` reports `workflows` as available.
+- Four new task roles (`brainstorming`, `concept`, `critique`, `validation`) are available in the model
+  choices, so each step can use its own connection.
+
+### Added — Frontend (`frontend/`)
+
+- “Creative development” view: the idea form, the step list with real statuses, the brainstormed
+  directions as choice cards, the concept, critique and validation results, and the approval card
+  with editable title and logline.
+- Author controls: use a direction, approve the concept, ask for changes, stop a run and try a failed
+  step again. While a step runs, the screen asks the backend every 1.5 s and shows what is running.
+- The approved concept is shown on the screen after approval; before that the screen says that
+  nothing is canon yet.
+- Settings now offers a model choice for every available writing task, not only the chat.
+- The feature list in Settings reports creative development workflows as available.
+
+### Changed
+
+- `AppSettings` handling is unchanged; workflow data lives in each novel, model settings stay on this
+  computer.
+- The Phase 5 role list gained the four Phase 6 tasks, and the chat role label is now “Chat”.
+
+---
+
 ## [0.5.0] — Phase 5: Model management
 
 Novellire now keeps a list of model connections, each with its own address, model and optional key.

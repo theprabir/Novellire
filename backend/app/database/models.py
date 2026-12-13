@@ -365,6 +365,45 @@ class WorkflowRun(SQLModel, table=True):
     completed_at: datetime | None = Field(default=None)
 
 
+class WorkflowStep(SQLModel, table=True):
+    """One step of a workflow run, with its stored result (a checkpoint)."""
+
+    __tablename__ = "workflow_steps"
+
+    step_id: str = Field(default_factory=new_uuid, primary_key=True)
+    run_id: str = Field(foreign_key="workflow_runs.run_id", index=True)
+    step_key: str = Field(max_length=50)
+    title: str = Field(max_length=120)
+    #: pending, running, done, failed
+    status: str = Field(default="pending", max_length=20)
+    output: str | None = Field(default=None)  # Markdown result
+    error: str | None = Field(default=None)
+    attempts: int = Field(default=0)
+    started_at: datetime | None = Field(default=None)
+    finished_at: datetime | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class StoryConcept(SQLModel, table=True):
+    """An author-approved story concept. Only approval writes this record."""
+
+    __tablename__ = "story_concepts"
+
+    concept_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    run_id: str | None = Field(default=None, max_length=64)
+    title: str = Field(max_length=200)
+    logline: str = Field(default="")
+    summary: str
+    genre: str | None = Field(default=None, max_length=100)
+    themes: str | None = Field(default=None)
+    status: str = Field(default="approved", max_length=20)
+    version: int = Field(default=1)
+    is_approved: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class AuditReport(SQLModel, table=True):
     """Structured audit findings."""
 
@@ -485,6 +524,8 @@ def get_all_models() -> list[type[SQLModel]]:
         Clue,
         CharacterKnowledge,
         WorkflowRun,
+        WorkflowStep,
+        StoryConcept,
         AuditReport,
         ResearchSource,
         ResearchNote,

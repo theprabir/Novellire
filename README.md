@@ -2,10 +2,11 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 5 of 13 complete — Model management. Current version `0.5.0`.**
+> **Status: Phase 6 of 13 complete — Creative development workflows. Current version `0.6.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
-> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode and a daily request limit. Without a usable model Novellire keeps your message and says why it cannot answer. Story Bible, workflows and manuscript export are **not available yet**, and the interface says so explicitly.
+> **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
+> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Research and the Story Bible, plot planning, chapter writing and manuscript export are **not available yet**, and the interface says so explicitly.
 
 ---
 
@@ -40,8 +41,12 @@ Novellire is designed around three ideas:
 | Connection test that lists the models the address offers | ✅ Phase 5 |
 | Free-only mode and a daily request limit, enforced before each call | ✅ Phase 5 |
 | Request and token usage for today and this month (no money totals) | ✅ Phase 5 |
-| A model choice for the chat, ready for the other writing tasks | ✅ Phase 5 |
-| Creative development workflows | ⏳ Phase 6 |
+| A model choice for every available writing task, starting with the chat | ✅ Phase 5 |
+| Guided creative development: brainstorm, concept, critique, validation, approval | ✅ Phase 6 |
+| Four brainstormed directions; you choose the one that becomes the concept | ✅ Phase 6 |
+| Independent critique and idea validation before you decide | ✅ Phase 6 |
+| Approval interrupt: only your approval stores a story concept | ✅ Phase 6 |
+| Saved workflow checkpoints, so a run resumes after a restart | ✅ Phase 6 |
 | Research and Story Bible | ⏳ Phase 7 |
 | Plot architecture and chapter planning | ⏳ Phase 8 |
 | Chapter production | ⏳ Phase 9 |

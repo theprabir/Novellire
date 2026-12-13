@@ -608,3 +608,104 @@ export function testProvider(providerId: string): Promise<{ reachable: boolean; 
 export function saveRouting(input: RoutingInput): Promise<ModelSettings> {
   return request<ModelSettings>("/models/routing", { method: "PUT", body: input });
 }
+
+// -- creative development workflow --------------------------------------------
+
+export interface WorkflowStep {
+  step_key: string;
+  title: string;
+  status: string;
+  output: string | null;
+  error: string | null;
+  attempts: number;
+}
+
+export interface WorkflowRun {
+  run_id: string;
+  workflow_type: string;
+  status: string;
+  current_step: string | null;
+  active: boolean;
+  steps: WorkflowStep[];
+  idea: string;
+  genre: string | null;
+  tone: string | null;
+  notes: string | null;
+  direction: string | null;
+  revisions: string[];
+  concept_id: string | null;
+  problem: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface StoryConcept {
+  concept_id: string;
+  title: string;
+  logline: string;
+  summary: string;
+  genre: string | null;
+  status: string;
+  version: number;
+  created_at: string;
+}
+
+export interface CreativeOverview {
+  run: WorkflowRun | null;
+  concept: StoryConcept | null;
+}
+
+export interface StartWorkflowInput {
+  idea: string;
+  genre: string;
+  tone: string;
+  notes: string;
+}
+
+export function fetchCreativeWorkflow(): Promise<CreativeOverview> {
+  return request<CreativeOverview>("/workflows/creative");
+}
+
+export function startCreativeWorkflow(input: StartWorkflowInput): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/creative/start", { method: "POST", body: input });
+}
+
+export function chooseDirection(
+  runId: string,
+  direction: string,
+  note: string,
+): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/choose`, {
+    method: "POST",
+    body: { direction, note },
+  });
+}
+
+export function approveConcept(
+  runId: string,
+  input: { title?: string | null; logline?: string | null },
+): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/approve`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export function reviseConcept(runId: string, note: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/revise`, {
+    method: "POST",
+    body: { note },
+  });
+}
+
+export function retryWorkflowRun(runId: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/retry`, {
+    method: "POST",
+  });
+}
+
+export function cancelWorkflowRun(runId: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+  });
+}

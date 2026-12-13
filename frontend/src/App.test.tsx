@@ -23,9 +23,51 @@ const INFO: api.ApiInfoResponse = {
     health: "available",
     conversations: "available",
     providers: "available",
+    workflows: "available",
     manuscript_export: "under_development",
   },
 };
+
+const BRAINSTORM =
+  "## Option 1: The keeper's diary\nThe keeper tries to prevent a murder she read about.\n\n" +
+  "## Option 2: The last light\nThe diary belongs to the victim, and the keeper is a suspect.";
+
+function workflowStep(
+  key: string,
+  title: string,
+  status: string,
+  output: string | null = null,
+): api.WorkflowStep {
+  return { step_key: key, title, status, output, error: null, attempts: status === "pending" ? 0 : 1 };
+}
+
+function developmentRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
+  return {
+    run_id: "run-1",
+    workflow_type: "creative_development",
+    status: "waiting_author",
+    current_step: "brainstorm",
+    active: false,
+    steps: [
+      workflowStep("brainstorm", "Brainstorming", "done", BRAINSTORM),
+      workflowStep("concept", "Concept development", "pending"),
+      workflowStep("critique", "Creative critique", "pending"),
+      workflowStep("validation", "Idea validation", "pending"),
+      workflowStep("approval", "Your approval", "pending"),
+    ],
+    idea: "A lighthouse keeper finds a diary that describes a murder.",
+    genre: "Mystery",
+    tone: null,
+    notes: null,
+    direction: null,
+    revisions: [],
+    concept_id: null,
+    problem: null,
+    started_at: "2026-01-01T12:00:00Z",
+    completed_at: null,
+    ...overrides,
+  };
+}
 
 const PROJECT: api.ProjectResponse = {
   project: {
@@ -101,7 +143,7 @@ const MODEL_SETTINGS: api.ModelSettings = {
   daily_request_limit: null,
   assignments: {},
   roles: [
-    { role_id: "chat", label: "Chat with the writing assistant", phase: 4, available: true },
+    { role_id: "chat", label: "Chat", phase: 4, available: true },
     { role_id: "writing", label: "Chapter writing", phase: 9, available: false },
   ],
   presets: [
@@ -212,6 +254,16 @@ describe("App shell", () => {
       reachable: true,
       models: ["qwen2.5:7b", "llama3.1:8b"],
     });
+
+    vi.spyOn(api, "fetchCreativeWorkflow").mockResolvedValue({ run: null, concept: null });
+    vi.spyOn(api, "startCreativeWorkflow").mockResolvedValue(
+      developmentRun({ status: "running", current_step: "brainstorm", steps: [] }),
+    );
+    vi.spyOn(api, "chooseDirection").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "approveConcept").mockResolvedValue(developmentRun({ status: "completed" }));
+    vi.spyOn(api, "reviseConcept").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "retryWorkflowRun").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "cancelWorkflowRun").mockResolvedValue(developmentRun({ status: "cancelled" }));
   });
 
   afterEach(() => {
@@ -459,7 +511,84 @@ describe("App shell", () => {
     const featureList = await screen.findByRole("list", { name: /feature availability/i });
     expect(featureList).toHaveTextContent("Conversations and chat historyAvailable");
     expect(featureList).toHaveTextContent("AI providers and modelsAvailable");
+    expect(featureList).toHaveTextContent("Writing workflows and approvalsAvailable");
     expect(featureList).toHaveTextContent("Manuscript export (DOCX)Under development (Phase 12)");
+  });
+
+  it("starts creative development from an idea", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Creative development" }));
+    await userEvent.type(
+      await screen.findByLabelText("Your story idea"),
+      "A lighthouse keeper finds a diary that describes a murder.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Start development" }));
+
+    await waitFor(() =>
+      expect(api.startCreativeWorkflow).toHaveBeenCalledWith({
+        idea: "A lighthouse keeper finds a diary that describes a murder.",
+        genre: "",
+        tone: "",
+        notes: "",
+      }),
+    );
+  });
+
+  it("shows the brainstormed directions and sends the author's choice", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchCreativeWorkflow).mockResolvedValue({ run: developmentRun(), concept: null });
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Creative development" }));
+    expect(await screen.findByText(/Choose the direction to develop/)).toBeInTheDocument();
+    // The directions are shown once, in the choice cards, not again below them.
+    expect(screen.getAllByText("Option 2: The last light")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("radio", { name: /Option 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Use this direction" }));
+
+    await waitFor(() =>
+      expect(api.chooseDirection).toHaveBeenCalledWith("run-1", "Option 2: The last light", ""),
+    );
+  });
+
+  it("approves the concept only after the author clicks approve", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchCreativeWorkflow).mockResolvedValue({
+      run: developmentRun({
+        current_step: "approval",
+        direction: "Option 2: The last light",
+        steps: [
+          workflowStep("brainstorm", "Brainstorming", "done", BRAINSTORM),
+          workflowStep(
+            "concept",
+            "Concept development",
+            "done",
+            "# The Last Light\n\nLogline: A keeper must stop a murder she read about.",
+          ),
+          workflowStep("critique", "Creative critique", "done", "1. High — thin motive."),
+          workflowStep("validation", "Idea validation", "done", "Verdict: Ready to develop."),
+          workflowStep("approval", "Your approval", "pending"),
+        ],
+      }),
+      concept: null,
+    });
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Creative development" }));
+    expect(await screen.findByDisplayValue("The Last Light")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve concept" }));
+
+    await waitFor(() =>
+      expect(api.approveConcept).toHaveBeenCalledWith("run-1", {
+        title: "The Last Light",
+        logline: "A keeper must stop a murder she read about.",
+      }),
+    );
   });
 
   it("explains an unreachable backend instead of showing fake data", async () => {

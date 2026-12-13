@@ -39,9 +39,11 @@ class AgentRole:
 
 
 ROLES: tuple[AgentRole, ...] = (
-    AgentRole("chat", "Chat with the writing assistant", 4, True),
-    AgentRole("brainstorming", "Brainstorming", 6, False),
-    AgentRole("concept", "Concept validation", 6, False),
+    AgentRole("chat", "Chat", 4, True),
+    AgentRole("brainstorming", "Brainstorming", 6, True),
+    AgentRole("concept", "Concept development", 6, True),
+    AgentRole("critique", "Creative critique", 6, True),
+    AgentRole("validation", "Idea validation", 6, True),
     AgentRole("research", "Research", 7, False),
     AgentRole("plot", "Plot architecture", 8, False),
     AgentRole("chapter_planning", "Chapter planning", 9, False),

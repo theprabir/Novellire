@@ -77,13 +77,13 @@ export function SettingsView() {
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
-  const [chatChoice, setChatChoice] = useState("");
+  const [choices, setChoices] = useState<Record<string, string>>({});
   const [limit, setLimit] = useState("");
 
   function adopt(next: ModelSettings) {
     setSettings(next);
     setFreeOnly(next.free_only);
-    setChatChoice(next.assignments["chat"] ?? "");
+    setChoices({ ...next.assignments });
     setLimit(next.daily_request_limit === null ? "" : String(next.daily_request_limit));
   }
 
@@ -215,11 +215,14 @@ export function SettingsView() {
 
   function routingInput(activeId: string | null) {
     const trimmed = limit.trim();
+    const availableRoles = (settings?.roles ?? []).filter((role) => role.available);
     return {
       active_provider_id: activeId,
       free_only: freeOnly,
       daily_request_limit: trimmed === "" ? null : Math.round(numberOr(trimmed, 1)),
-      assignments: { chat: chatChoice === "" ? null : chatChoice },
+      assignments: Object.fromEntries(
+        availableRoles.map((role) => [role.role_id, choices[role.role_id] || null]),
+      ),
     };
   }
 
@@ -256,8 +259,11 @@ export function SettingsView() {
   const providers = settings?.providers ?? [];
   const presets = settings?.presets ?? [];
   const usage = settings?.usage;
-  const plannedRoles = (settings?.roles ?? []).filter((role) => !role.available);
-  const firstPlannedPhase = plannedRoles.length > 0 ? Math.min(...plannedRoles.map((r) => r.phase)) : 6;
+  const roles = settings?.roles ?? [];
+  const availableRoles = roles.filter((role) => role.available);
+  const plannedRoles = roles.filter((role) => !role.available);
+  const firstPlannedPhase =
+    plannedRoles.length > 0 ? Math.min(...plannedRoles.map((role) => role.phase)) : 6;
 
   return (
     <>
@@ -568,28 +574,34 @@ export function SettingsView() {
         className="panel--wide"
       >
         <form className="form" onSubmit={(event) => void saveChoices(event)}>
-          <div className="field">
-            <label className="field__label" htmlFor="chat-model">
-              Chat model
-            </label>
-            <select
-              id="chat-model"
-              className="input"
-              value={chatChoice}
-              onChange={(event) => setChatChoice(event.target.value)}
-            >
-              <option value="">Use the default connection</option>
-              {providers.map((profile) => (
-                <option key={profile.provider_id} value={profile.provider_id}>
-                  {profile.name} ({profile.model || "no model name"})
-                </option>
-              ))}
-            </select>
-            <p className="field__hint">
-              The chat is the only writing task in this version. Each later task gets its own
-              choice, starting in Phase {firstPlannedPhase}.
-            </p>
-          </div>
+          {availableRoles.map((role) => (
+            <div className="field" key={role.role_id}>
+              <label className="field__label" htmlFor={`role-${role.role_id}`}>
+                {role.label} model
+              </label>
+              <select
+                id={`role-${role.role_id}`}
+                className="input"
+                value={choices[role.role_id] ?? ""}
+                onChange={(event) =>
+                  setChoices((current) => ({ ...current, [role.role_id]: event.target.value }))
+                }
+              >
+                <option value="">Use the default connection</option>
+                {providers.map((profile) => (
+                  <option key={profile.provider_id} value={profile.provider_id}>
+                    {profile.name} ({profile.model || "no model name"})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+          <p className="field__hint">
+            Each writing task can use its own connection. A task without a choice uses the default
+            connection.{firstPlannedPhase > 6
+              ? ` More tasks arrive in Phase ${firstPlannedPhase}.`
+              : ""}
+          </p>
 
           <div className="field">
             <label className="field__label" htmlFor="free-only">

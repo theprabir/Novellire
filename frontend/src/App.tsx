@@ -21,6 +21,7 @@ import { BackupPanel } from "./ui/backup-panel";
 import { NovelOverview } from "./ui/novel-overview";
 import { NovelWelcome } from "./ui/novel-welcome";
 import { TransferPanel } from "./ui/transfer-panel";
+import { WorkflowView } from "./ui/workflow-view";
 import { useBackendConnection } from "./hooks/use-connection";
 import { useConversations } from "./hooks/use-conversations";
 import { useProject } from "./hooks/use-project";
@@ -41,7 +42,6 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const FEATURE_PHASES: Record<string, string> = {
-  workflows: "Phase 6 onwards",
   manuscript_export: "Phase 12",
 };
 
@@ -277,6 +277,14 @@ export function App() {
                 onCreateConversation={() => startConversation(false)}
                 onConversationChanged={handleConversationChanged}
                 onOpenSettings={() => setView("settings")}
+              />
+            ) : null}
+
+            {view === "development" ? (
+              <WorkflowView
+                key={project.project.id}
+                projectId={project.project.id}
+                projectName={project.project.name}
               />
             ) : null}
 
