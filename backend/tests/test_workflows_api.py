@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -76,6 +77,7 @@ class FakeModel:
         self.prompts: list[list[dict[str, str]]] = []
         self.concept_calls = 0
         self.fail_first_concept = False
+        self.block_first_concept = False
 
     async def stream(
         self,
@@ -89,6 +91,8 @@ class FakeModel:
             answer = BRAINSTORM
         elif "develop the chosen direction" in text:
             self.concept_calls += 1
+            if self.block_first_concept and self.concept_calls == 1:
+                await asyncio.sleep(60)
             if self.fail_first_concept and self.concept_calls == 1:
                 raise model_client.ProviderError(
                     "The AI service has reached its usage limit. Try again later."
@@ -316,6 +320,36 @@ def test_cancelling_keeps_the_steps_that_are_stored(
     assert "Option 1" in step(cancelled.json(), "brainstorm")["output"]
     # A cancelled run does not block a new one.
     assert app_client.post("/api/workflows/creative/start", json={"idea": IDEA}).status_code == 201
+
+
+def test_stopping_a_running_step_marks_it_stopped_and_retry_continues(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    fake_model.block_first_concept = True
+    run = start_and_pause(app_client)
+    chosen = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/choose",
+        json={"direction": "Option 2: The last light"},
+    )
+    assert chosen.status_code == 200, chosen.text
+    wait_for(
+        app_client,
+        run["run_id"],
+        lambda item: step(item, "concept")["status"] == "running",
+    )
+
+    cancelled = app_client.post(f"/api/workflows/runs/{run['run_id']}/cancel")
+
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert step(cancelled.json(), "concept")["status"] == "stopped"
+    assert step(cancelled.json(), "brainstorm")["output"]
+
+    retried = app_client.post(f"/api/workflows/runs/{run['run_id']}/retry")
+    assert retried.status_code == 200, retried.text
+    after = waiting_at(app_client, run["run_id"], "approval")
+    assert step(after, "concept")["status"] == "done"
+    assert "Version 2" in step(after, "concept")["output"]
 
 
 def test_an_unknown_run_is_not_found(app_client: TestClient) -> None:

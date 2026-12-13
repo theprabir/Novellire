@@ -190,6 +190,21 @@ def _pause(root: Path, run_id: str) -> None:
     _set_run(root, run_id, status=STATUS_WAITING, error=None)
 
 
+def _stop_running_steps(root: Path, run_id: str) -> None:
+    """Mark a step that was running as stopped, so it does not look active."""
+
+    with session_scope(root) as session:
+        rows = session.scalars(
+            select(WorkflowStep).where(
+                WorkflowStep.run_id == run_id, WorkflowStep.status == "running"
+            )
+        ).all()
+        for row in rows:
+            row.status = "stopped"
+            row.finished_at = _now()
+            session.add(row)
+
+
 def _resume(root: Path, data_dir: Path, run_id: str, **fields: Any) -> dict[str, Any]:
     """Make the run active again and continue from the first open step."""
 
@@ -399,6 +414,10 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
                 _pause(root, run_id)
                 return
     except asyncio.CancelledError:
+        # Only mark steps stopped if nobody already restarted the run.
+        current = _get_run(root, run_id)
+        if current is not None and current.status == STATUS_CANCELLED:
+            _stop_running_steps(root, run_id)
         _set_run(root, run_id, status=STATUS_CANCELLED, error=None)
         raise
     except Exception:
@@ -559,7 +578,9 @@ def retry(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
         )
 
     stuck = [
-        step.step_id for step in _steps(root, run_id) if step.status in ("failed", "running")
+        step.step_id
+        for step in _steps(root, run_id)
+        if step.status in ("failed", "running", "stopped")
     ]
     _reset_steps(root, stuck)
     return _resume(root, data_dir, run_id)
@@ -574,6 +595,7 @@ def cancel(root: Path, run_id: str) -> dict[str, Any]:
     _set_run(root, run_id, status=STATUS_CANCELLED, error=None)
     if is_active(run_id):
         _tasks[run_id].cancel()
+    _stop_running_steps(root, run_id)
     return run_dict(root, _require_run(root, run_id))
 
 

@@ -30,6 +30,7 @@ const STEP_MARK: Record<string, string> = {
   done: "✓",
   running: "●",
   failed: "!",
+  stopped: "■",
   pending: "○",
 };
 
@@ -37,6 +38,7 @@ const STEP_STATE: Record<string, string> = {
   done: "Done",
   running: "Running",
   failed: "Failed",
+  stopped: "Stopped",
 };
 
 function stepOutput(run: WorkflowRun, key: string): string {
@@ -379,6 +381,8 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
   const [starting, setStarting] = useState(false);
   const run = workflow.overview?.run ?? null;
   const concept = workflow.overview?.concept ?? null;
+  // Show the start form only until a first run exists; once a run is open,
+  // "Start a new run" sets starting again, and "Back to the open run" clears it.
   const showStart = !run || starting;
   const waiting = run?.status === "waiting_author" ? run.current_step : null;
   const working = run !== null && (run.status === "running" || run.active);
@@ -414,9 +418,7 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
             <StartForm
               busy={workflow.busy}
               onStart={(input) => {
-                void workflow.start(input).then((done) => {
-                  if (done) setStarting(false);
-                });
+                void workflow.start(input).then(() => setStarting(false));
               }}
             />
             {run && starting ? (
@@ -489,9 +491,19 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
                 </div>
               ) : null}
               {run.status === "cancelled" ? (
-                <p className="muted">
-                  This run is stopped. The steps below are still saved in the novel.
-                </p>
+                <div className="panel__actions">
+                  <p className="muted">
+                    This run is stopped. The work done so far is still saved in the novel.
+                  </p>
+                  <button
+                    type="button"
+                    className="button button--primary"
+                    onClick={() => void workflow.retry()}
+                    disabled={workflow.busy}
+                  >
+                    {workflow.busy ? "Starting…" : "Continue the run"}
+                  </button>
+                </div>
               ) : null}
             </Panel>
 

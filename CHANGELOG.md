@@ -75,6 +75,13 @@ work: the author continues from the saved step. Phase 6 is complete.
   computer.
 - The Phase 5 role list gained the four Phase 6 tasks, and the chat role label is now “Chat”.
 
+### Fixed
+
+- Stopping a development run marks the step that was running as stopped, not running. A stopped run
+  can be continued from that step.
+- After starting a development run, the idea form no longer stays on screen. The steps and the run
+  show at once.
+
 ---
 
 ## [0.5.0] — Phase 5: Model management
