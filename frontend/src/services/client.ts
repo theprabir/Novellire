@@ -655,6 +655,7 @@ export interface WorkflowRun {
   revisions: string[];
   concept_id: string | null;
   bible_id: string | null;
+  plot_id: string | null;
   waiting_for: string | null;
   research_sources: ResearchSource[];
   research_notes: ResearchNote[];
@@ -804,4 +805,36 @@ export function addResearchNote(input: {
   content: string;
 }): Promise<ResearchNote> {
   return request<ResearchNote>("/workflows/research/notes", { method: "POST", body: input });
+}
+
+// -- plot architecture workflow ----------------------------------------------
+
+export interface PlotPlan {
+  plan_id: string;
+  title: string;
+  master_plot: string;
+  mystery: string;
+  timeline: Record<string, string | number | null>[];
+  arcs: Record<string, string | null>[];
+  chapters: Record<string, string | number | null>[];
+  clues: Record<string, string | boolean | null>[];
+  validation: string;
+  bible_id: string | null;
+  status: string;
+  version: number;
+  created_at: string;
+}
+
+export interface PlotOverview {
+  run: WorkflowRun | null;
+  bible: StoryBible | null;
+  plot: PlotPlan | null;
+}
+
+export function fetchPlotWorkflow(): Promise<PlotOverview> {
+  return request<PlotOverview>("/workflows/plot");
+}
+
+export function startPlotWorkflow(): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/plot/start", { method: "POST", body: {} });
 }

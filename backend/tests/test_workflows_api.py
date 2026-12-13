@@ -147,6 +147,76 @@ class FakeModel:
                 "The Last Light follows Mara on Blackrock Island. "
                 "Open questions: who wrote the diary?"
             )
+        elif "write the master plot for this novel" in text:
+            answer = (
+                "## Plot point: The diary is found\n"
+                "Act: 1\nSequence: 1\nChapter: 1\nType: inciting\n"
+                "Characters: Mara Ellison\n"
+                "Description: Mara finds the diary in the lamp room.\n\n"
+                "## Plot point: The murder is prevented\n"
+                "Act: 3\nSequence: 2\nChapter: 9\nType: climax\n"
+                "Characters: Mara Ellison, Tomas Reed\n"
+                "Description: Mara stops the murder the diary described."
+            )
+        elif "write the mystery architecture" in text:
+            answer = (
+                "## Clue: The wet lamp room floor\n"
+                "Description: The floor is wet before any fog.\n"
+                "Introduced chapter: 1\nIntroduced scene: Lamp room\n"
+                "Noticed by: Mara Ellison\nUnderstood by: Mara Ellison\n"
+                "Actual significance: Someone entered before Mara.\n"
+                "Initial interpretation: Condensation from the fog.\n"
+                "Alternative interpretation: A hidden visitor.\n"
+                "Red herring: no\nResolved chapter: 9"
+            )
+        elif "write the planned story timeline" in text:
+            answer = (
+                "## Timeline: The diary is found\n"
+                "Date: Year 1, spring\nDuration: One night\n"
+                "Location: Lamp room\nChapter: 1\nCharacters: Mara Ellison\n"
+                "Description: Mara finds the diary."
+            )
+        elif "write the character arcs for this plot" in text:
+            answer = (
+                "## Arc: Mara Ellison\n"
+                "Start: Keeps the light alone.\n"
+                "Turns: She trusts Tomas Reed.\n"
+                "End: She shares the watch."
+            )
+        elif "write the chapter outlines for the whole novel" in text:
+            answer = (
+                "## Chapter: 1\n"
+                "Title: The lamp room\n"
+                "Purpose: Open on Blackrock Island.\n"
+                "Opening: Mara climbs to the lamp room.\n"
+                "Conflict: The diary predicts a murder.\n"
+                "Scenes: 1. Mara finds the diary | 2. She reads the first entry\n"
+                "Characters: Mara Ellison\n"
+                "Objectives: Mara Ellison: understand the diary\n"
+                "Clues introduced: The wet lamp room floor\n"
+                "Clues reinforced: \n"
+                "Emotion: Unease\n"
+                "Hook: The entry names a date.\n"
+                "Transition: Mara locks the lamp room.\n\n"
+                "## Chapter: 9\n"
+                "Title: The prevented murder\n"
+                "Purpose: Reach the climax.\n"
+                "Opening: The fog closes in.\n"
+                "Conflict: Mara must stop the murder.\n"
+                "Scenes: 1. Mara waits in the lamp room | 2. Tomas Reed is exposed\n"
+                "Characters: Mara Ellison, Tomas Reed\n"
+                "Objectives: Mara Ellison: prevent the murder\n"
+                "Clues introduced: \n"
+                "Clues reinforced: The wet lamp room floor\n"
+                "Emotion: Resolve\n"
+                "Hook: The diary gains a new entry.\n"
+                "Transition: Dawn over Blackrock Island."
+            )
+        elif "validate this plot plan" in text:
+            answer = (
+                "1. Medium — Chapter 1 carries two clues.\n"
+                "Verdict: Ready to write.\n\nWhat already works:\n- The clue resolves."
+            )
         else:
             answer = "Premise strength: 4/5. Verdict: Ready to develop."
         for piece in answer.split(" "):
@@ -411,6 +481,7 @@ def test_the_workflow_tasks_can_use_their_own_model(client: TestClient) -> None:
     assert roles["critique"]["available"] is True
     assert roles["validation"]["available"] is True
     assert roles["research"]["available"] is True
+    assert roles["plot"]["available"] is True
     assert roles["writing"]["available"] is False
 
 
@@ -542,3 +613,107 @@ def test_bible_revise_rewrites_after_the_plan(
     assert ready["revisions"] == ["Make Mara younger."]
     assert len(fake_model.prompts) > prompts_before
     assert app_client.get("/api/workflows/bible").json()["bible"] is None
+
+
+def approve_bible(client: TestClient) -> dict:
+    approve_concept(client)
+    run = start_bible(client)
+    waiting_at(client, run["run_id"], "scenario")
+    client.post(f"/api/workflows/runs/{run['run_id']}/continue-bible", json={})
+    waiting_at(client, run["run_id"], "approval")
+    approved = client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    return approved.json()
+
+
+def start_plot(client: TestClient) -> dict:
+    response = client.post("/api/workflows/plot/start")
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_plot_needs_an_approved_bible(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    response = app_client.post("/api/workflows/plot/start")
+
+    assert response.status_code == 409
+    assert "bible" in response.json()["error"]["message"].lower()
+
+
+def test_plot_run_writes_every_section_then_approval_stores_the_plan(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_bible(app_client)
+    run = start_plot(app_client)
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    assert ready["workflow_type"] == "plot_architecture"
+    assert ready["status"] == "waiting_author"
+    for key in (
+        "master_plot", "mystery", "plot_timeline", "arcs",
+        "chapters", "plot_validation",
+    ):
+        assert step(ready, key)["status"] == "done", key
+        assert step(ready, key)["output"], key
+    # Nothing is canon before approval.
+    assert app_client.get("/api/workflows/plot").json()["plot"] is None
+    master_text = " ".join(
+        message["content"]
+        for prompt in fake_model.prompts
+        for message in prompt
+        if "write the master plot" in message["content"].lower()
+    )
+    assert "Mara Ellison" in master_text
+
+    approved = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/approve", json={}
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "completed"
+    assert approved.json()["plot_id"]
+
+    overview = app_client.get("/api/workflows/plot").json()
+    plan = overview["plot"]
+    assert plan["title"] == "The Last Light"
+    assert "## Plot point: The diary is found" in plan["master_plot"]
+    assert plan["clues"][0]["label"] == "The wet lamp room floor"
+    assert plan["clues"][0]["is_red_herring"] is False
+    assert plan["timeline"][0]["title"] == "The diary is found"
+    assert plan["arcs"][0]["name"] == "Mara Ellison"
+    assert [c["chapter_number"] for c in plan["chapters"]] == [1, 9]
+    assert plan["chapters"][0]["title"] == "The lamp room"
+    assert "Ready to write" in plan["validation"]
+    assert overview["bible"]["title"] == "The Last Light"
+
+    assert (launch_folder / "Plot" / "master_plot.md").is_file()
+    assert (launch_folder / "Plot" / "mystery.md").is_file()
+    assert (launch_folder / "Plot" / "timeline.md").is_file()
+    assert (launch_folder / "Plot" / "arcs.md").is_file()
+    assert (launch_folder / "Plot" / "chapters" / "chapter_01.md").is_file()
+    assert (launch_folder / "Plot" / "chapters" / "chapter_09.md").is_file()
+    assert (launch_folder / "Plot" / "validation.md").is_file()
+
+
+
+def test_plot_revise_rewrites_every_step(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_bible(app_client)
+    run = start_plot(app_client)
+    waiting_at(app_client, run["run_id"], "approval")
+    prompts_before = len(fake_model.prompts)
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Give Mara a second turn."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    assert ready["revisions"] == ["Give Mara a second turn."]
+    assert len(fake_model.prompts) > prompts_before
+    assert app_client.get("/api/workflows/plot").json()["plot"] is None

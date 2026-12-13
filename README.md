@@ -2,11 +2,13 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 7 of 13 complete — Research and Story Bible. Current version `0.7.0`.**
+> **Status: Phase 8 of 13 complete — Plot architecture. Current version `0.8.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
 > **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
-> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Research and the Story Bible, plot planning, chapter writing and manuscript export are **not available yet**, and the interface says so explicitly.
+> **Research and Story Bible** builds the bible from the approved concept: a research plan, a pause for your sources and notes, then the dossier, characters, world, relationships and timeline. Only your approval saves the bible as canon.
+> **Plot architecture** builds the plot plan from the approved bible: master plot, mystery architecture, story timeline, character arcs, chapter outlines and a validation. Only your approval saves the plan as canon.
+> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Chapter writing and manuscript export are **not available yet**, and the interface says so explicitly.
 
 ---
 
@@ -48,7 +50,8 @@ Novellire is designed around three ideas:
 | Approval interrupt: only your approval stores a story concept | ✅ Phase 6 |
 | Saved workflow checkpoints, so a run resumes after a restart | ✅ Phase 6 |
 | Research and Story Bible | ✅ Phase 7 |
-| Plot architecture and chapter planning | ⏳ Phase 8 |
+| Plot architecture | ✅ Phase 8 |
+| Chapter planning and production | ⏳ Phase 9 |
 | Chapter production | ⏳ Phase 9 |
 | Editorial system (audits, repair, proofreading) | ⏳ Phase 10 |
 | Narrative memory | ⏳ Phase 11 |

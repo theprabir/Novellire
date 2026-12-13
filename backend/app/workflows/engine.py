@@ -1,16 +1,13 @@
-"""The creative development workflow.
+"""The guided workflows.
 
-The workflow takes the author's idea to one approved story concept. It has five
-steps, each stored in the novel database as a checkpoint:
+The creative development workflow takes the author's idea to one approved story
+concept. The research workflow builds the approved Story Bible from that concept.
+The plot workflow builds the plot plan from the approved bible: master plot,
+mystery, story timeline, character arcs, chapter outlines and a validation. Only
+the author's approval writes each result to the novel as canon.
 
-1. Brainstorming — four different directions.
-2. Concept development — the chosen direction becomes a concept (needs a choice).
-3. Creative critique — an independent review of the concept.
-4. Idea validation — can the concept carry a novel?
-5. Author approval — only approval writes the concept to the novel.
-
-The run pauses at step 2 until the author chooses a direction and at step 5 until
-the author approves. Everything is stored, so a closed window or a restarted
+Every step is stored in the novel database as a checkpoint. The run pauses where
+the author must act, and everything is stored, so a closed window or a restarted
 application never loses the work: the author resumes from the saved checkpoint.
 """
 
@@ -28,8 +25,12 @@ from sqlmodel import select
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
 from app.database.models import (
+    ChapterOutline,
     Character,
+    Clue,
     Location,
+    PlotPlanRecord,
+    PlotPoint,
     Relationship,
     ResearchNote,
     ResearchSource,
@@ -51,6 +52,7 @@ logger = get_logger("workflows")
 
 WORKFLOW_TYPE = "creative_development"
 BIBLE_WORKFLOW_TYPE = "research_and_story_bible"
+PLOT_WORKFLOW_TYPE = "plot_architecture"
 
 STATUS_RUNNING = "running"
 STATUS_WAITING = "waiting_author"
@@ -67,7 +69,16 @@ STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("approval", "Your approval", None),
 )
 
-STEP_ROLES = {key: role for key, _, role in STEP_DEFINITIONS if role}
+#: (step key, title, model role; no role means a human step)
+PLOT_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
+    ("master_plot", "Master plot", "plot"),
+    ("mystery", "Mystery architecture", "plot"),
+    ("plot_timeline", "Story timeline", "plot"),
+    ("arcs", "Character arcs", "plot"),
+    ("chapters", "Chapter outlines", "plot"),
+    ("plot_validation", "Plot validation", "plot"),
+    ("approval", "Your approval", None),
+)
 
 #: (step key, title, model role; no role means a human step)
 BIBLE_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
@@ -82,9 +93,12 @@ BIBLE_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 STEP_ROLES_BY_WORKFLOW: dict[str, dict[str, str]] = {
-    WORKFLOW_TYPE: dict(STEP_ROLES),
+    WORKFLOW_TYPE: {key: role for key, _, role in STEP_DEFINITIONS if role},
     BIBLE_WORKFLOW_TYPE: {
         key: role for key, _, role in BIBLE_STEP_DEFINITIONS if role
+    },
+    PLOT_WORKFLOW_TYPE: {
+        key: role for key, _, role in PLOT_STEP_DEFINITIONS if role
     },
 }
 
@@ -285,6 +299,7 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "revisions": [str(item) for item in data.get("revisions") or []],
         "concept_id": output.get("concept_id"),
         "bible_id": output.get("bible_id"),
+        "plot_id": output.get("plot_id"),
         "waiting_for": (
             _PAUSE_AFTER.get(run.workflow_type, {}).get(run.current_step or "")
             if run.status == STATUS_WAITING
@@ -325,6 +340,24 @@ def bible_dict(bible: StoryBibleRecord) -> dict[str, Any]:
         "status": bible.status,
         "version": bible.version,
         "created_at": bible.created_at,
+    }
+
+
+def plot_dict(plan: PlotPlanRecord) -> dict[str, Any]:
+    return {
+        "plan_id": plan.plan_id,
+        "title": plan.title,
+        "master_plot": plan.master_plot,
+        "mystery": plan.mystery,
+        "timeline": json.loads(plan.timeline_data or "[]"),
+        "arcs": json.loads(plan.arcs_data or "[]"),
+        "chapters": json.loads(plan.chapter_outlines_data or "[]"),
+        "clues": json.loads(plan.clues_data or "[]"),
+        "validation": plan.validation,
+        "bible_id": plan.bible_id,
+        "status": plan.status,
+        "version": plan.version,
+        "created_at": plan.created_at,
     }
 
 
@@ -401,30 +434,30 @@ def approved_concept(root: Path) -> dict[str, Any] | None:
     return concept_dict(concept) if concept else None
 
 
-def _latest_concept_row(root: Path) -> StoryConcept | None:
+def _latest_row(root: Path, model: Any) -> Any | None:
+    """The newest approved record of a type, or None."""
     with session_scope(root) as session:
-        concept = session.scalars(
-            select(StoryConcept)
-            .where(StoryConcept.project_id == _project_id(root))
-            .order_by(StoryConcept.created_at.desc())
+        row = session.scalars(
+            select(model)
+            .where(model.project_id == _project_id(root))
+            .order_by(model.created_at.desc())
         ).first()
-        if concept is None:
+        if row is None:
             return None
-        session.expunge(concept)
-    return concept
+        session.expunge(row)
+    return row
+
+
+def _latest_concept_row(root: Path) -> StoryConcept | None:
+    return _latest_row(root, StoryConcept)
 
 
 def latest_bible(root: Path) -> StoryBibleRecord | None:
-    with session_scope(root) as session:
-        bible = session.scalars(
-            select(StoryBibleRecord)
-            .where(StoryBibleRecord.project_id == _project_id(root))
-            .order_by(StoryBibleRecord.created_at.desc())
-        ).first()
-        if bible is None:
-            return None
-        session.expunge(bible)
-    return bible
+    return _latest_row(root, StoryBibleRecord)
+
+
+def latest_plan(root: Path) -> PlotPlanRecord | None:
+    return _latest_row(root, PlotPlanRecord)
 
 
 def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
@@ -434,6 +467,8 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "brainstorm", "concept", "critique", "validation",
         "scenario", "dossier", "characters", "world", "relationships",
         "timeline", "overview",
+        "master_plot", "mystery", "plot_timeline", "arcs", "chapters",
+        "plot_validation",
     ):
         data[key] = _text(steps, key)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
@@ -445,7 +480,149 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
             data["concept_id"] = concept.concept_id
         data["research_sources"] = _research_sources(root)
         data["research_notes"] = _research_notes(root)
+    if run.workflow_type == PLOT_WORKFLOW_TYPE:
+        bible = latest_bible(root)
+        if bible:
+            data["bible_title"] = bible.title
+            data["bible_overview"] = bible.overview
+            data["bible_dossier"] = bible.research_dossier
+            data["bible_characters"] = _format_sections(
+                json.loads(bible.characters_data or "[]"), "Character", "name"
+            )
+            world = json.loads(bible.world_data or "{}")
+            data["bible_world"] = _format_sections(
+                world.get("locations") or [], "Location", "name"
+            ) + _format_sections(world.get("rules") or [], "Rule", "name")
+            data["bible_relationships"] = _format_sections(
+                json.loads(bible.relationships_data or "[]"), "Relationship", "name"
+            )
+            data["bible_timeline"] = _format_sections(
+                json.loads(bible.timeline_data or "[]"), "Timeline", "title"
+            )
+        concept = _latest_concept_row(root)
+        if concept:
+            data["concept"] = concept.summary
     return data
+
+
+def _format_sections(
+    items: list[dict[str, Any]], prefix: str, name_key: str
+) -> str:
+    """Turn stored bible JSON items back into plain text for a prompt."""
+
+    blocks: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get(name_key) or "").strip()
+        if not name:
+            continue
+        lines = [f"## {prefix}: {name}"]
+        for key, value in item.items():
+            if key == name_key or value in (None, ""):
+                continue
+            lines.append(f"{key.replace('_', ' ').title()}: {value}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _chapter_number(value: str) -> int | None:
+    digits = "".join(char for char in value if char.isdigit())
+    if not digits:
+        return None
+    number = int(digits)
+    return number if number > 0 else None
+
+
+def _parse_plot_sections(
+    steps: list[WorkflowStep],
+) -> tuple[
+    list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]],
+    list[dict[str, Any]], list[dict[str, Any]],
+]:
+    """Parse the plot step texts into plot points, clues, arcs and chapters."""
+
+    points: list[dict[str, str]] = []
+    for name, fields in _split_sections(_text(steps, "master_plot"), "Plot point"):
+        title = name.strip()[:200]
+        if not title:
+            continue
+        points.append({
+            "title": title,
+            "act": fields.get("act", "")[:50],
+            "sequence": fields.get("sequence", "")[:50],
+            "chapter": fields.get("chapter", "")[:50],
+            "type": (fields.get("type", "") or "turning_point")[:50],
+            "characters": fields.get("characters", "")[:500],
+            "description": fields.get("description") or fields.get("_body", ""),
+        })
+
+    clues: list[dict[str, str]] = []
+    for name, fields in _split_sections(_text(steps, "mystery"), "Clue"):
+        if not name.strip():
+            continue
+        clues.append({
+            "label": name.strip()[:200],
+            "description": fields.get("description") or fields.get("_body", ""),
+            "introduced_chapter": fields.get("introduced chapter", "")[:50],
+            "introduced_scene": fields.get("introduced scene", "")[:100],
+            "noticed_by": fields.get("noticed by", "")[:500],
+            "understood_by": fields.get("understood by", "")[:500],
+            "actual_significance": fields.get("actual significance", ""),
+            "initial_interpretation": fields.get("initial interpretation", ""),
+            "alternative_interpretation": fields.get("alternative interpretation", ""),
+            "is_red_herring": fields.get("red herring", "").strip().lower()
+            in ("yes", "true", "y"),
+            "resolved_chapter": fields.get("resolved chapter", "")[:50],
+        })
+
+    timeline: list[dict[str, Any]] = []
+    for name, fields in _split_sections(_text(steps, "plot_timeline"), "Timeline"):
+        if not name.strip():
+            continue
+        timeline.append({
+            "title": name.strip()[:200],
+            "date": fields.get("date", "")[:100],
+            "duration": fields.get("duration", "")[:50],
+            "location": fields.get("location", "")[:200],
+            "chapter": fields.get("chapter", "")[:50],
+            "characters": fields.get("characters", "")[:500],
+            "description": fields.get("description") or fields.get("_body", ""),
+        })
+
+    arcs: list[dict[str, Any]] = []
+    for name, fields in _split_sections(_text(steps, "arcs"), "Arc"):
+        if not name.strip():
+            continue
+        arcs.append({
+            "name": name.strip()[:100],
+            "start": fields.get("start", ""),
+            "turns": fields.get("turns", ""),
+            "end": fields.get("end", ""),
+        })
+
+    chapters: list[dict[str, Any]] = []
+    for name, fields in _split_sections(_text(steps, "chapters"), "Chapter"):
+        number = _chapter_number(name) or _chapter_number(fields.get("title", ""))
+        if number is None:
+            continue
+        chapters.append({
+            "chapter_number": number,
+            "title": fields.get("title", "")[:200],
+            "purpose": fields.get("purpose", ""),
+            "opening": fields.get("opening", ""),
+            "conflict": fields.get("conflict", ""),
+            "scenes": fields.get("scenes", ""),
+            "characters": fields.get("characters", "")[:500],
+            "objectives": fields.get("objectives", ""),
+            "clues_introduced": fields.get("clues introduced", ""),
+            "clues_reinforced": fields.get("clues reinforced", ""),
+            "emotion": fields.get("emotion", ""),
+            "hook": fields.get("hook", ""),
+            "transition": fields.get("transition", ""),
+        })
+    chapters.sort(key=lambda item: int(item["chapter_number"]))
+    return points, clues, timeline, arcs, chapters
 
 
 def _split_sections(markdown: str, prefix: str) -> list[tuple[str, dict[str, str]]]:
@@ -479,6 +656,11 @@ def _split_sections(markdown: str, prefix: str) -> list[tuple[str, dict[str, str
             multi_word = {
                 "speech patterns", "physical appearance", "location type",
                 "relationship type", "character arc",
+                "actual significance", "initial interpretation",
+                "alternative interpretation", "red herring",
+                "introduced chapter", "introduced scene", "noticed by",
+                "understood by", "resolved chapter",
+                "clues introduced", "clues reinforced",
             }
             if key_clean and len(key_norm) <= 30 and (
                 " " not in key_clean or key_norm in multi_word
@@ -953,21 +1135,269 @@ def _approve_bible(root: Path, run_id: str) -> dict[str, Any]:
     return run_dict(root, refresh)
 
 
-def revise_bible(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, Any]:
-    """Ask for changes to the bible: every bible step except the plan runs again."""
+def _revise_at_approval(
+    root: Path, data_dir: Path, run_id: str, *, note: str,
+    keep_steps: set[str],
+) -> dict[str, Any]:
+    """Ask for changes at approval: append the note, reset steps, resume.
 
+    Steps in ``keep_steps`` keep their output (the pause step before the work,
+    e.g. ``brainstorm`` or ``scenario``). A plot run keeps nothing.
+    Callers check the workflow type first, for a type-specific message.
+    """
     run = _require_run(root, run_id)
-    if run.workflow_type != BIBLE_WORKFLOW_TYPE:
-        raise WorkflowStateError("This run is not a research and Story Bible run.")
     _require_waiting(root, run, "approval")
     clean = " ".join(note.split())
     if not clean:
         raise WorkflowInputError("Write what should change first.")
     data = _load_json(run.input_data)
     data["revisions"] = [*data.get("revisions", []), clean[:2000]]
-    rerun = [step.step_id for step in _steps(root, run_id) if step.step_key != "scenario"]
+    rerun = [
+        step.step_id for step in _steps(root, run_id)
+        if step.step_key not in keep_steps
+    ]
     _reset_steps(root, rerun, clear_output=True)
     return _resume(root, data_dir, run_id, input_data=_json(data))
+
+
+def revise_bible(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, Any]:
+    """Ask for changes to the bible: every bible step except the plan runs again."""
+    run = _require_run(root, run_id)
+    if run.workflow_type != BIBLE_WORKFLOW_TYPE:
+        raise WorkflowStateError("This run is not a research and Story Bible run.")
+    return _revise_at_approval(root, data_dir, run_id, note=note, keep_steps={"scenario"})
+
+
+def _write_plot_files(
+    root: Path, title: str, *, master_plot: str, mystery: str,
+    points: list[dict[str, Any]], clues: list[dict[str, Any]],
+    timeline: list[dict[str, Any]], arcs: list[dict[str, Any]],
+    chapters: list[dict[str, Any]], validation: str,
+) -> None:
+    base = root / "Plot"
+    base.mkdir(parents=True, exist_ok=True)
+
+    def write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.rstrip() + "\n", encoding="utf-8", newline="\n")
+
+    write(base / "master_plot.md", f"# Master plot: {title}\n\n{master_plot}")
+    write(base / "mystery.md", f"# Mystery architecture\n\n{mystery}")
+    write(base / "validation.md", f"# Plot validation\n\n{validation}")
+    lines = ["# Story timeline"]
+    for entry in timeline:
+        lines.append(
+            f"\n## {entry['title']}\n"
+            f"{entry.get('date', '')}: {entry.get('description', '')}"
+        )
+    write(base / "timeline.md", "\n".join(lines))
+    lines = ["# Character arcs"]
+    for arc in arcs:
+        lines.append(
+            f"\n## Arc: {arc['name']}\nStart: {arc.get('start', '')}\n"
+            f"Turns: {arc.get('turns', '')}\nEnd: {arc.get('end', '')}"
+        )
+    write(base / "arcs.md", "\n".join(lines))
+    for chapter in chapters:
+        number = int(chapter["chapter_number"])
+        heading = f"# Chapter {number}"
+        if chapter.get("title"):
+            heading += ": " + str(chapter["title"])
+        lines = [heading]
+        for label, key in (
+            ("Purpose", "purpose"), ("Opening", "opening"),
+            ("Conflict", "conflict"), ("Scenes", "scenes"),
+            ("Characters", "characters"), ("Objectives", "objectives"),
+            ("Clues introduced", "clues_introduced"),
+            ("Clues reinforced", "clues_reinforced"),
+            ("Emotion", "emotion"), ("Hook", "hook"),
+            ("Transition", "transition"),
+        ):
+            value = chapter.get(key)
+            if value:
+                lines.append(f"{label}: {value}")
+        write(
+            base / "chapters" / f"chapter_{number:02d}.md",
+            "\n".join(lines),
+        )
+
+
+def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
+    run = _require_run(root, run_id)
+    _require_waiting(root, run, "approval")
+    steps = _steps(root, run_id)
+    master_plot = _text(steps, "master_plot")
+    if not master_plot:
+        raise WorkflowStateError(
+            "There is no plot to approve. Continue the run first."
+        )
+    bible = latest_bible(root)
+    title = (bible.title if bible else "Plot plan")[:200]
+    mystery = _text(steps, "mystery")
+    validation = _text(steps, "plot_validation")
+    points, clues, timeline, arcs, chapters = _parse_plot_sections(steps)
+    approval = next((s for s in steps if s.step_key == "approval"), None)
+
+    def names(value: object) -> str:
+        raw = str(value or "").replace(";", ",")
+        return _json([c.strip() for c in raw.split(",") if c.strip()])
+
+    with session_scope(root) as session:
+        plan = PlotPlanRecord(
+            project_id=run.project_id,
+            run_id=run_id,
+            bible_id=bible.bible_id if bible else None,
+            title=title,
+            master_plot=master_plot,
+            mystery=mystery,
+            timeline_data=_json(timeline),
+            arcs_data=_json(arcs),
+            chapter_outlines_data=_json(chapters),
+            clues_data=_json(clues),
+            validation=validation,
+            status="approved",
+        )
+        session.add(plan)
+        session.flush()
+        plan_id = plan.plan_id
+        for model in (PlotPoint, ChapterOutline, Clue):
+            rows = session.scalars(
+                select(model).where(model.project_id == run.project_id)
+            ).all()
+            for row in rows:
+                session.delete(row)
+        for point in points:
+            session.add(PlotPoint(
+                project_id=run.project_id,
+                act=_chapter_number(str(point.get("act", ""))),
+                sequence=_chapter_number(str(point.get("sequence", ""))),
+                chapter=_chapter_number(str(point.get("chapter", ""))),
+                title=point["title"],
+                description=point.get("description") or None,
+                event_type=(point.get("type") or "turning_point")[:50],
+                characters_involved=names(point.get("characters")),
+                is_approved=True,
+            ))
+        for clue in clues:
+            resolved = _chapter_number(str(clue.get("resolved_chapter", "")))
+            session.add(Clue(
+                project_id=run.project_id,
+                description=clue.get("description") or clue.get("label", ""),
+                introduced_chapter=_chapter_number(
+                    str(clue.get("introduced_chapter", ""))
+                ),
+                introduced_scene=(clue.get("introduced_scene") or "")[:100]
+                or None,
+                noticed_by=names(clue.get("noticed_by")),
+                understood_by=names(clue.get("understood_by")),
+                actual_significance=clue.get("actual_significance") or None,
+                initial_interpretation=(
+                    clue.get("initial_interpretation") or None
+                ),
+                alternative_interpretation=(
+                    clue.get("alternative_interpretation") or None
+                ),
+                is_red_herring=bool(clue.get("is_red_herring")),
+                resolved_chapter=resolved,
+                resolution_status="resolved" if resolved else "active",
+                is_approved=True,
+            ))
+        for entry in timeline:
+            session.add(TimelineEntry(
+                project_id=run.project_id,
+                story_date=entry.get("date") or "Not dated",
+                duration=(entry.get("duration") or "")[:50] or None,
+                title=entry["title"][:200],
+                description=entry.get("description") or None,
+                related_chapter=_chapter_number(str(entry.get("chapter", ""))),
+                is_approved=True,
+            ))
+        for chapter in chapters:
+            session.add(ChapterOutline(
+                project_id=run.project_id,
+                chapter_number=int(chapter["chapter_number"]),
+                title=(chapter.get("title") or "")[:200] or None,
+                narrative_purpose=chapter.get("purpose") or None,
+                opening_situation=chapter.get("opening") or None,
+                main_conflict=chapter.get("conflict") or None,
+                scene_breakdown=chapter.get("scenes") or None,
+                characters_involved=names(chapter.get("characters")),
+                character_objectives=chapter.get("objectives") or None,
+                clues_introduced=chapter.get("clues_introduced") or None,
+                clues_reinforced=chapter.get("clues_reinforced") or None,
+                emotional_development=chapter.get("emotion") or None,
+                ending_hook=chapter.get("hook") or None,
+                transition_to_next=chapter.get("transition") or None,
+                is_approved=True,
+            ))
+        stored = session.get(WorkflowRun, run_id)
+        if stored is not None:
+            stored.status = STATUS_COMPLETED
+            stored.current_step = "approval"
+            stored.output_data = _json({"plot_id": plan_id})
+            stored.completed_at = _now()
+            stored.error = None
+            session.add(stored)
+        if approval is not None:
+            row = session.get(WorkflowStep, approval.step_id)
+            if row is not None:
+                row.status = "done"
+                row.finished_at = _now()
+                session.add(row)
+    _write_plot_files(
+        root, title, master_plot=master_plot, mystery=mystery,
+        points=points, clues=clues, timeline=timeline, arcs=arcs,
+        chapters=chapters, validation=validation,
+    )
+    return run_dict(root, _require_run(root, run_id))
+
+
+def revise_plot(
+    root: Path, data_dir: Path, run_id: str, *, note: str
+) -> dict[str, Any]:
+    """Ask for changes to the plot: every plot step runs again."""
+    run = _require_run(root, run_id)
+    if run.workflow_type != PLOT_WORKFLOW_TYPE:
+        raise WorkflowStateError("This run is not a plot architecture run.")
+    return _revise_at_approval(root, data_dir, run_id, note=note, keep_steps=set())
+
+
+def start_plot(root: Path, data_dir: Path) -> dict[str, Any]:
+    """Create a plot architecture run from the approved Story Bible."""
+
+    bible = latest_bible(root)
+    if bible is None:
+        raise WorkflowStateError(
+            "Approve a Story Bible in Research and Story Bible first. "
+            "Then start the plot here."
+        )
+    chosen = selection.select_for_role(data_dir, "plot")
+    if chosen.profile is None:
+        raise WorkflowModelError(chosen.reason)
+    current = latest_typed(root, PLOT_WORKFLOW_TYPE)
+    if current and current["status"] in (STATUS_RUNNING, STATUS_WAITING):
+        raise WorkflowStateError(
+            "A plot run is already open. Finish it, resume it, "
+            "or cancel it first."
+        )
+    with session_scope(root) as session:
+        run = WorkflowRun(
+            project_id=_project_id(root),
+            workflow_type=PLOT_WORKFLOW_TYPE,
+            status=STATUS_RUNNING,
+            current_step="master_plot",
+            input_data=_json({
+                "bible_id": bible.bible_id,
+                "revisions": [],
+            }),
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.run_id
+        for key, title, _role in PLOT_STEP_DEFINITIONS:
+            session.add(WorkflowStep(run_id=run_id, step_key=key, title=title))
+    _launch(root, data_dir, run_id)
+    return run_dict(root, _require_run(root, run_id))
 
 
 def add_research_source(
@@ -1075,6 +1505,8 @@ def approve(
     """Author approval. Bible runs write a Story Bible; creative runs write a concept."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == PLOT_WORKFLOW_TYPE:
+        return _approve_plot(root, run_id)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
         return _approve_bible(root, run_id)
     _require_waiting(root, run, "approval")
@@ -1121,20 +1553,13 @@ def revise(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, A
     """The author asks for changes; the work after the first pause runs again."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == PLOT_WORKFLOW_TYPE:
+        return revise_plot(root, data_dir, run_id, note=note)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
         return revise_bible(root, data_dir, run_id, note=note)
-    _require_waiting(root, run, "approval")
-    clean = " ".join(note.split())
-    if not clean:
-        raise WorkflowInputError("Write what should change first.")
-
-    data = _load_json(run.input_data)
-    data["revisions"] = [*data.get("revisions", []), clean[:2000]]
-    rerun = [
-        step.step_id for step in _steps(root, run_id) if step.step_key != "brainstorm"
-    ]
-    _reset_steps(root, rerun, clear_output=True)
-    return _resume(root, data_dir, run_id, input_data=_json(data))
+    return _revise_at_approval(
+        root, data_dir, run_id, note=note, keep_steps={"brainstorm"}
+    )
 
 
 def retry(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
@@ -1175,6 +1600,8 @@ def cancel(root: Path, run_id: str) -> dict[str, Any]:
 __all__ = [
     "BIBLE_STEP_DEFINITIONS",
     "BIBLE_WORKFLOW_TYPE",
+    "PLOT_STEP_DEFINITIONS",
+    "PLOT_WORKFLOW_TYPE",
     "STEP_DEFINITIONS",
     "WORKFLOW_TYPE",
     "WorkflowInputError",
@@ -1194,12 +1621,16 @@ __all__ = [
     "get_run",
     "is_active",
     "latest_bible",
+    "latest_plan",
     "latest_run",
     "latest_typed",
+    "plot_dict",
     "retry",
     "revise",
     "revise_bible",
+    "revise_plot",
     "run_dict",
     "start",
     "start_bible",
+    "start_plot",
 ]

@@ -13,19 +13,17 @@ import type { ResearchNote, ResearchSource, StoryBible, WorkflowRun } from "../s
 import { formatDateTime } from "./format.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
-import { RevisionsPanel, RunPanel } from "./run-panels.tsx";
+import {
+  ApprovalPanel,
+  isDuplicateStepText,
+  RevisionsPanel,
+  RunPanel,
+  valueOf,
+} from "./run-panels.tsx";
 
 function shortDate(value: string | null): string {
   if (!value) return "";
   return formatDateTime(value);
-}
-
-function valueOf(record: Record<string, string | null>, ...keys: string[]): string {
-  for (const key of keys) {
-    const value = record[key];
-    if (value) return value;
-  }
-  return "";
 }
 
 function SourceList({ sources }: { sources: ResearchSource[] }) {
@@ -310,55 +308,6 @@ function ResearchPause({
   );
 }
 
-function BibleApproval({
-  busy,
-  onApprove,
-  onRevise,
-}: {
-  busy: boolean;
-  onApprove: () => void;
-  onRevise: (note: string) => void;
-}) {
-  const [note, setNote] = useState("");
-
-  return (
-    <Panel
-      title="Your decision"
-      description="Nothing is saved as canon until you approve. Read the overview, dossier and sections below first."
-      className="panel--attention panel--wide"
-    >
-      <div className="panel__actions">
-        <button type="button" className="button button--primary" onClick={onApprove} disabled={busy}>
-          {busy ? "Saving…" : "Approve Story Bible"}
-        </button>
-      </div>
-      <div className="field">
-        <label className="field__label" htmlFor="bible-change">
-          Ask for changes instead
-        </label>
-        <textarea
-          id="bible-change"
-          className="input"
-          rows={2}
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          maxLength={2000}
-        />
-      </div>
-      <div className="panel__actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => onRevise(note)}
-          disabled={busy || !note.trim()}
-        >
-          Write it again
-        </button>
-      </div>
-    </Panel>
-  );
-}
-
 function ApprovedBible({
   bible,
   showOverview = true,
@@ -473,14 +422,9 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
   // The open run shows its new overview as a step panel. Hide the previous
   // bible's overview only when it is the same text, so no text is repeated.
   // The rest of the previously approved bible stays visible.
-  const newOverview = run?.steps.find((step) => step.step_key === "overview")?.output;
-  const duplicateOverview =
-    newOverview !== undefined &&
-    newOverview !== null &&
-    newOverview.trim() !== "" &&
-    bible !== null &&
-    newOverview.trim() === bible.overview.trim();
-  const showPreviousOverview = !(run !== null && run.status !== "completed" && duplicateOverview);
+  const showPreviousOverview = !(
+    bible !== null && isDuplicateStepText(run, "overview", bible.overview)
+  );
   const sources = workflow.research?.sources ?? run?.research_sources ?? [];
   const notes = workflow.research?.notes ?? run?.research_notes ?? [];
 
@@ -573,7 +517,10 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
             ) : null}
 
             {waiting === "approval" ? (
-              <BibleApproval
+              <ApprovalPanel
+                approveLabel="Approve Story Bible"
+                description="Nothing is saved as canon until you approve. Read the overview, dossier and sections below first."
+                changeId="bible-change"
                 busy={workflow.busy}
                 onApprove={() => void workflow.approve()}
                 onRevise={(note) => void workflow.revise(note)}

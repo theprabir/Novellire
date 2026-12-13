@@ -375,6 +375,7 @@ class WorkflowRunSummary(BaseModel):
     revisions: list[str] = Field(default_factory=list)
     concept_id: str | None = None
     bible_id: str | None = None
+    plot_id: str | None = None
     waiting_for: str | None = None
     research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
     research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
@@ -462,6 +463,32 @@ class ContinueBibleRequest(BaseModel):
 
     note: str = Field(default="", max_length=2000)
 
+
+
+class PlotPlanSummary(BaseModel):
+    """An approved plot plan. Only author approval creates one."""
+
+    plan_id: str
+    title: str
+    master_plot: str
+    mystery: str
+    timeline: list[dict] = Field(default_factory=list)
+    arcs: list[dict] = Field(default_factory=list)
+    chapters: list[dict] = Field(default_factory=list)
+    clues: list[dict] = Field(default_factory=list)
+    validation: str = ""
+    bible_id: str | None = None
+    status: str
+    version: int
+    created_at: datetime
+
+
+class PlotWorkflowOverview(BaseModel):
+    """Response of ``GET /api/workflows/plot``."""
+
+    run: WorkflowRunSummary | None = None
+    bible: StoryBibleSummary | None = None
+    plot: PlotPlanSummary | None = None
 
 
 class StartWorkflowRequest(BaseModel):

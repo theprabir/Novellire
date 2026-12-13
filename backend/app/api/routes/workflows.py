@@ -18,6 +18,7 @@ from app.api.schemas import (
     ChooseDirectionRequest,
     ContinueBibleRequest,
     CreativeWorkflowOverview,
+    PlotWorkflowOverview,
     ResearchNoteSummary,
     ResearchOverview,
     ResearchSourceSummary,
@@ -61,6 +62,34 @@ def bible_overview(project: OpenProjectDep) -> BibleWorkflowOverview:
         concept=engine.approved_concept(root),
         bible=engine.bible_dict(bible) if bible else None,
     )
+
+
+@router.get("/plot", response_model=PlotWorkflowOverview, summary="Read the plot run")
+def plot_overview(project: OpenProjectDep) -> PlotWorkflowOverview:
+    """Return the latest plot run, the approved bible and the plan, if any."""
+
+    root = project.layout.root
+    bible = engine.latest_bible(root)
+    plan = engine.latest_plan(root)
+    return PlotWorkflowOverview(
+        run=engine.latest_typed(root, engine.PLOT_WORKFLOW_TYPE),
+        bible=engine.bible_dict(bible) if bible else None,
+        plot=engine.plot_dict(plan) if plan else None,
+    )
+
+
+@router.post(
+    "/plot/start",
+    response_model=WorkflowRunSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start plot architecture",
+)
+async def start_plot(
+    project: OpenProjectDep, settings: SettingsDep
+) -> WorkflowRunSummary:
+    """Create a run from the approved Story Bible and begin the master plot."""
+
+    return WorkflowRunSummary(**engine.start_plot(project.layout.root, settings.data_dir))
 
 
 @router.get("/research", response_model=ResearchOverview, summary="Read the research")

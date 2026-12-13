@@ -1,4 +1,6 @@
-/** Panels both guided-workflow screens share: the run status and the steps. */
+/** Panels all guided-workflow screens share. */
+
+import { useState } from "react";
 
 import type { WorkflowRun } from "../services/client.ts";
 import { Panel } from "./panel.tsx";
@@ -97,7 +99,7 @@ export function RunPanel({ run, busy, onRetry, onCancel, children }: RunPanelPro
   );
 }
 
-/** The author’s change requests, shown while they apply to the stored steps. */
+/** The author's change requests, shown while they apply to the stored steps. */
 export function RevisionsPanel({ run }: { run: WorkflowRun }) {
   if (run.revisions.length === 0) return null;
   return (
@@ -111,4 +113,88 @@ export function RevisionsPanel({ run }: { run: WorkflowRun }) {
       </ul>
     </Panel>
   );
+}
+
+interface ApprovalPanelProps {
+  approveLabel: string;
+  description: string;
+  changeId: string;
+  busy: boolean;
+  onApprove: () => void;
+  onRevise: (note: string) => void;
+}
+
+/** The approve / ask-for-changes decision, shared by the approval screens. */
+export function ApprovalPanel({
+  approveLabel,
+  description,
+  changeId,
+  busy,
+  onApprove,
+  onRevise,
+}: ApprovalPanelProps) {
+  const [note, setNote] = useState("");
+
+  return (
+    <Panel
+      title="Your decision"
+      description={description}
+      className="panel--attention panel--wide"
+    >
+      <div className="panel__actions">
+        <button type="button" className="button button--primary" onClick={onApprove} disabled={busy}>
+          {busy ? "Saving…" : approveLabel}
+        </button>
+      </div>
+      <div className="field">
+        <label className="field__label" htmlFor={changeId}>
+          Ask for changes instead
+        </label>
+        <textarea
+          id={changeId}
+          className="input"
+          rows={2}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          maxLength={2000}
+        />
+      </div>
+      <div className="panel__actions">
+        <button
+          type="button"
+          className="button"
+          onClick={() => onRevise(note)}
+          disabled={busy || !note.trim()}
+        >
+          Write it again
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+/** First non-empty field of a stored record, as text. */
+export function valueOf(
+  record: Record<string, string | number | boolean | null>,
+  ...keys: string[]
+): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== null && value !== undefined && value !== "") return String(value);
+  }
+  return "";
+}
+
+/**
+ * True when an open (not completed) run already shows a step whose text is
+ * exactly the approved text, so the approved panel must hide its copy.
+ */
+export function isDuplicateStepText(
+  run: WorkflowRun | null,
+  stepKey: string,
+  approvedText: string,
+): boolean {
+  if (run === null || run.status === "completed") return false;
+  const text = run.steps.find((step) => step.step_key === stepKey)?.output;
+  return !!text && text.trim() !== "" && text.trim() === approvedText.trim();
 }

@@ -26,6 +26,7 @@ const INFO: api.ApiInfoResponse = {
     workflows: "available",
     research: "available",
     story_bible: "available",
+    plot_architecture: "available",
     manuscript_export: "under_development",
   },
 };
@@ -65,6 +66,7 @@ function developmentRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowR
     revisions: [],
     concept_id: null,
     bible_id: null,
+    plot_id: null,
     waiting_for: null,
     research_sources: [],
     research_notes: [],
@@ -125,6 +127,42 @@ function bibleRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
       workflowStep("relationships", "Relationships", "pending"),
       workflowStep("timeline", "Timeline", "pending"),
       workflowStep("overview", "Overview", "pending"),
+      workflowStep("approval", "Your approval", "pending"),
+    ],
+    ...overrides,
+  });
+}
+
+
+const PREVIOUS_PLOT_MASTER = "Previous master plot text about the keeper.";
+
+const PREVIOUS_PLOT: api.PlotPlan = {
+  plan_id: "plan-1",
+  title: "The Last Light",
+  master_plot: PREVIOUS_PLOT_MASTER,
+  mystery: "Previous mystery text.",
+  timeline: [{ title: "The diary is found", date: "Year 1, spring", description: "Mara finds the diary." }],
+  arcs: [{ name: "Elin Marek", start: "Alone", turns: "Trusts others", end: "Shares the watch" }],
+  chapters: [{ chapter_number: 1, title: "The lamp room", purpose: "Open on the island." }],
+  clues: [{ label: "The wet lamp room floor", introduced_chapter: 1, actual_significance: "Someone entered first.", is_red_herring: false }],
+  validation: "Verdict: Ready to write.",
+  bible_id: "bible-1",
+  status: "approved",
+  version: 1,
+  created_at: "2026-01-01T12:00:00Z",
+};
+
+function plotRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
+  return developmentRun({
+    workflow_type: "plot_architecture",
+    current_step: "approval",
+    steps: [
+      workflowStep("master_plot", "Master plot", "done", "New master plot text about the keeper."),
+      workflowStep("mystery", "Mystery architecture", "done", "New mystery text."),
+      workflowStep("plot_timeline", "Story timeline", "done", "New timeline text."),
+      workflowStep("arcs", "Character arcs", "done", "New arcs text."),
+      workflowStep("chapters", "Chapter outlines", "done", "New chapters text."),
+      workflowStep("plot_validation", "Plot validation", "done", "Verdict: Ready to write."),
       workflowStep("approval", "Your approval", "pending"),
     ],
     ...overrides,
@@ -333,6 +371,8 @@ describe("App shell", () => {
       concept: null,
       bible: null,
     });
+    vi.spyOn(api, "fetchPlotWorkflow").mockResolvedValue({ run: null, bible: null, plot: null });
+    vi.spyOn(api, "startPlotWorkflow").mockResolvedValue(plotRun());
     vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
     vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
     vi.spyOn(api, "addResearchSource").mockResolvedValue({
@@ -821,6 +861,86 @@ describe("App shell", () => {
       "Novellire cannot reach its local service",
     );
     expect(screen.getByText("Status is unavailable until Novellire is reachable.")).toBeInTheDocument();
+  });
+
+  it("starts plot architecture from the approved bible and sends approval", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchPlotWorkflow).mockResolvedValue({
+      run: null,
+      bible: PREVIOUS_BIBLE,
+      plot: null,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Plot architecture" }),
+    );
+
+    expect(await screen.findByText("The Last Light")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start plot architecture" }),
+    );
+
+    await waitFor(() => expect(api.startPlotWorkflow).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the previous plot visible while a new plot run is open", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchPlotWorkflow).mockResolvedValue({
+      run: plotRun(),
+      bible: PREVIOUS_BIBLE,
+      plot: PREVIOUS_PLOT,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Plot architecture" }),
+    );
+
+    expect(
+      await screen.findByText(/Approved plot plan: The Last Light/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Chapter 1: The lamp room")).toBeInTheDocument();
+    expect(screen.getByText("The wet lamp room floor — chapter 1")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve plot plan" }));
+
+    await waitFor(() =>
+      expect(api.approveConcept).toHaveBeenCalledWith("run-1", {}),
+    );
+  });
+
+  it("does not repeat the master plot when the open run shows the same text", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    const run = plotRun({
+      steps: [
+        workflowStep("master_plot", "Master plot", "done", PREVIOUS_PLOT_MASTER),
+        workflowStep("mystery", "Mystery architecture", "done", "New mystery text."),
+        workflowStep("plot_timeline", "Story timeline", "done", "New timeline text."),
+        workflowStep("arcs", "Character arcs", "done", "New arcs text."),
+        workflowStep("chapters", "Chapter outlines", "done", "New chapters text."),
+        workflowStep("plot_validation", "Plot validation", "done", "Verdict: Ready to write."),
+        workflowStep("approval", "Your approval", "pending"),
+      ],
+    });
+    vi.mocked(api.fetchPlotWorkflow).mockResolvedValue({
+      run,
+      bible: PREVIOUS_BIBLE,
+      plot: PREVIOUS_PLOT,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Plot architecture" }),
+    );
+
+    expect(
+      await screen.findByText(/Approved plot plan: The Last Light/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Previous master plot text about the keeper\./)).toHaveLength(1);
+    expect(screen.getByText("Chapter 1: The lamp room")).toBeInTheDocument();
   });
 
   it("switches the theme from the toolbar", async () => {

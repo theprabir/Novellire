@@ -27,6 +27,50 @@ Rules:
 
 ---
 
+## [0.8.0] — Phase 8: Plot architecture
+
+Novellire can now build the plot plan from the approved Story Bible. A third guided workflow writes the
+master plot, the mystery architecture, the story timeline, the character arcs, the chapter outlines and
+a validation. Only the author approval saves the plan as canon — as a plan record, as plot points,
+chapter outlines, clues and timeline entries, and as files under `Plot/`. Every step is a saved
+checkpoint, so a closed window never loses the work. Phase 8 is complete.
+
+### Added — Backend (`backend/`)
+
+- Workflow engine: the `plot_architecture` workflow with seven steps — master plot, mystery architecture,
+  story timeline, character arcs, chapter outlines, plot validation and the author approval. Each model
+  step uses the model chosen for the plot task, and each prompt carries the approved Story Bible and the
+  plot sections written before it.
+- Approval gate: the run pauses after the validation until the author approves. Approval is the only
+  action that writes a `PlotPlanRecord` and the approved plot rows; a new approval replaces the earlier
+  plot points, chapter outlines and clues. Asking for changes rewrites every plot step with the author note.
+- Stored plan table: `PlotPlanRecord` joins the novel database when a novel is opened. The master plot,
+  mystery, timeline, arcs, chapter outlines, clues and validation are kept as structured data, so later
+  phases read them without parsing text.
+- Approval files: the master plot, the mystery architecture, the validation, the story timeline, the
+  character arcs and one file per chapter outline under `Plot/`.
+- Workflow routes: `GET /api/workflows/plot` and `POST /api/workflows/plot/start`. Approval, revision,
+  retry and cancel use the shared run routes.
+- `/api/info` reports `plot_architecture` as available.
+- The `plot` task role is available in the model choices.
+
+### Added — Frontend (`frontend/`)
+
+- “Plot architecture” view: the approved Story Bible, the step list with real statuses, every written
+  plot section and the approval card. The previously approved plan stays visible while a new run is open,
+  and its master plot is not repeated when the open run already shows the same text.
+- Author controls: start plot architecture, approve the plan, ask for changes, stop a run and continue
+  a stopped run. While a step runs, the screen asks the backend every 1.5 s and shows what is running.
+
+### Tested
+
+- Backend tests cover starting without a bible, writing every plot section, approving the plan (record,
+  plot rows and files), and asking for changes.
+- Frontend tests cover starting from the approved bible, keeping the previous plan visible during a new
+  run, and not repeating the master plot text.
+
+---
+
 ## [0.7.0] — Phase 7: Research and Story Bible
 
 Novellire can now build the Story Bible from the approved concept. A second guided workflow plans the

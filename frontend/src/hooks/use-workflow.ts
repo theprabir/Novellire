@@ -18,13 +18,16 @@ import {
   describeError,
   fetchBibleWorkflow,
   fetchCreativeWorkflow,
+  fetchPlotWorkflow,
   fetchResearch,
   retryWorkflowRun,
   reviseConcept,
   startBibleWorkflow,
   startCreativeWorkflow,
+  startPlotWorkflow,
   type BibleOverview,
   type CreativeOverview,
+  type PlotOverview,
   type ResearchOverview,
   type StartWorkflowInput,
   type WorkflowRun,
@@ -212,5 +215,24 @@ export function useBibleWorkflow(projectId: string | null): BibleWorkflow {
           content: input.content,
         }),
       ),
+  };
+}
+
+export interface PlotWorkflow extends Omit<RunState<PlotOverview>, "data"> {
+  overview: PlotOverview | null;
+  start: () => Promise<boolean>;
+  approve: () => Promise<boolean>;
+}
+
+/** Plot architecture run, from the approved Story Bible. */
+export function usePlotWorkflow(projectId: string | null): PlotWorkflow {
+  const state = useRun(projectId, fetchPlotWorkflow, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+
+  return {
+    ...state,
+    overview: state.data,
+    start: () => state.act(() => startPlotWorkflow()),
+    approve: () => state.act(() => approveConcept(runId, {})),
   };
 }

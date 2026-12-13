@@ -256,6 +256,182 @@ def overview_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def _bible_block(data: dict[str, Any]) -> str:
+    parts: list[str] = []
+    title = str(data.get("bible_title") or "")
+    overview = str(data.get("bible_overview") or "")
+    if title or overview:
+        parts.append(f"Approved Story Bible: {title}\n{overview}".strip())
+    for key in ("bible_characters", "bible_world", "bible_relationships", "bible_timeline"):
+        text = str(data.get(key) or "")
+        if text:
+            label = key.removeprefix("bible_")
+            parts.append(f"Story Bible section '{label}':\n{text}")
+    dossier = str(data.get("bible_dossier") or "")
+    if dossier:
+        parts.append(f"Research dossier:\n{dossier}")
+    concept = str(data.get("concept") or "")
+    if concept:
+        parts.append(f"Approved story concept:\n{concept}")
+    return "\n\n".join(parts)
+
+
+def _plot_block(data: dict[str, Any], *keys: str) -> str:
+    parts: list[str] = []
+    for key in keys:
+        text = str(data.get(key) or "")
+        if text:
+            parts.append(f"Plot section '{key}':\n{text}")
+    return "\n\n".join(parts)
+
+
+def _revision_note(data: dict[str, Any], what: str) -> str:
+    revisions = [str(item) for item in data.get("revisions") or []]
+    if not revisions:
+        return ""
+    asks = "\n".join(f"- {item}" for item in revisions)
+    return f"The author asked for these changes to {what}:\n{asks}"
+
+
+def master_plot_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_bible_block(data)]
+    parts.append(
+        "Task: write the master plot for this novel from the approved Story Bible. "
+        "Cover the acts in order and, for each major plot point, use exactly this format:\n\n"
+        "## Plot point: <short title>\n"
+        "Act: <>\nSequence: <>\nChapter: <>\nType: <>\nCharacters: <>\nDescription: <>\n\n"
+        "Type is one of inciting, turning_point, midpoint, climax or resolution. "
+        "Sequence numbers the plot points inside their act, from 1. Chapter is your "
+        "planned chapter for the point, or 0 when you cannot place it yet. Characters "
+        "lists the character names involved. Use only characters, places and rules "
+        "from the Story Bible. End with a short paragraph on the central conflict and "
+        "the planned ending."
+    )
+    note = _revision_note(data, "the plot")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def mystery_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_bible_block(data), _plot_block(data, "master_plot")]
+    parts.append(
+        "Task: write the mystery architecture for this novel. For each clue use "
+        "exactly this format:\n\n"
+        "## Clue: <short label>\n"
+        "Description: <>\nIntroduced chapter: <>\nIntroduced scene: <>\n"
+        "Noticed by: <>\nUnderstood by: <>\nActual significance: <>\n"
+        "Initial interpretation: <>\nAlternative interpretation: <>\n"
+        "Red herring: <>\nResolved chapter: <>\n\n"
+        "Red herring is yes or no. Chapter numbers are your planned chapters, or 0 "
+        "when the clue cannot be placed yet. Then write short paragraphs on the "
+        "main question the mystery asks, who knows the answer at each stage, and "
+        "how the answer is earned before the climax. If the novel has no mystery, "
+        "say so plainly and write no clue sections."
+    )
+    note = _revision_note(data, "the plot")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def plot_timeline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_bible_block(data), _plot_block(data, "master_plot", "mystery")]
+    parts.append(
+        "Task: write the planned story timeline: every important event in the order "
+        "it happens in the story, from background events to the ending. For each "
+        "event use exactly this format:\n\n"
+        "## Timeline: <title>\n"
+        "Date: <>\nDuration: <>\nLocation: <>\nChapter: <>\nCharacters: <>\n"
+        "Description: <>\n\n"
+        "Put the earliest event first. Use a flexible date such as 'Year 3, spring' "
+        "when the fiction has no calendar date. Chapter is your planned chapter, or "
+        "0 when the event cannot be placed yet. Check the master plot and the "
+        "mystery dates against each other and name any clash you find."
+    )
+    note = _revision_note(data, "the plot")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def arcs_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_bible_block(data), _plot_block(data, "master_plot", "mystery", "plot_timeline")]
+    parts.append(
+        "Task: write the character arcs for this plot. For each important character "
+        "use exactly this format:\n\n"
+        "## Arc: <character name>\n"
+        "Start: <>\nTurns: <>\nEnd: <>\n\n"
+        "Start is where the character stands at the opening, Turns lists the "
+        "plot points that change them, and End is where they stand at the close. "
+        "Use only characters from the Story Bible."
+    )
+    note = _revision_note(data, "the plot")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def chapters_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [
+        _bible_block(data),
+        _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs"),
+    ]
+    parts.append(
+        "Task: write the chapter outlines for the whole novel, in chapter order. "
+        "For each chapter use exactly this format:\n\n"
+        "## Chapter: <number>\n"
+        "Title: <>\nPurpose: <>\nOpening: <>\nConflict: <>\nScenes: <>\n"
+        "Characters: <>\nObjectives: <>\nClues introduced: <>\nClues reinforced: <>\n"
+        "Emotion: <>\nHook: <>\nTransition: <>\n\n"
+        "Scenes is a short numbered scene list in one line each, joined by ' | '. "
+        "Objectives gives each character's aim in this chapter, joined by ' | '. "
+        "Clues introduced and clues reinforced list clue labels from the mystery "
+        "section, joined by ', '. Keep every chapter tied to a plot point from the "
+        "master plot."
+    )
+    note = _revision_note(data, "the plot")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def plot_validation_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [
+        _bible_block(data),
+        _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs", "chapters"),
+    ]
+    parts.append(
+        "Task: validate this plot plan as an independent reviewer. Do not rewrite "
+        "the plan. Check: does every Story Bible character arc appear, does every "
+        "clue resolve, do the timeline dates agree, does each chapter serve the "
+        "master plot, are stakes and pacing sustainable, and does the ending earn "
+        "itself? Write one numbered finding per problem with a severity of "
+        "Critical, High, Medium or Low and one sentence of evidence. End with a "
+        "verdict of 'Ready to write' or 'Needs work' and a short 'What already "
+        "works' list."
+    )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def critique_messages(concept: str) -> list[dict[str, str]]:
     user = (
         f"Story concept to review:\n{concept}\n\n"
@@ -322,18 +498,36 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return bible_section_messages(data, step_key)
     if step_key == "overview":
         return overview_messages(data)
+    if step_key == "master_plot":
+        return master_plot_messages(data)
+    if step_key == "mystery":
+        return mystery_messages(data)
+    if step_key == "plot_timeline":
+        return plot_timeline_messages(data)
+    if step_key == "arcs":
+        return arcs_messages(data)
+    if step_key == "chapters":
+        return chapters_messages(data)
+    if step_key == "plot_validation":
+        return plot_validation_messages(data)
     raise KeyError(step_key)
 
 
 __all__ = [
+    "arcs_messages",
     "bible_section_messages",
     "brainstorm_messages",
+    "chapters_messages",
     "concept_messages",
     "critique_messages",
     "dossier_messages",
+    "master_plot_messages",
     "messages_for_step",
     "more_facts",
+    "mystery_messages",
     "overview_messages",
+    "plot_timeline_messages",
+    "plot_validation_messages",
     "scenario_messages",
     "validation_messages",
 ]
