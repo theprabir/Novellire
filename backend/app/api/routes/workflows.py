@@ -24,6 +24,7 @@ from app.api.schemas import (
     ImpactResponse,
     MemoryOverview,
     PlotWorkflowOverview,
+    PublishingWorkflowOverview,
     ResearchNoteSummary,
     ResearchOverview,
     ResearchSourceSummary,
@@ -33,6 +34,7 @@ from app.api.schemas import (
     StartWorkflowRequest,
     WorkflowRunSummary,
 )
+from app.projects import manuscript as manuscript_module
 from app.workflows import engine
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
@@ -203,6 +205,35 @@ async def start_editorial_run(
             settings.data_dir,
             chapter_number=payload.chapter_number,
         )
+    )
+
+
+@router.get(
+    "/publishing", response_model=PublishingWorkflowOverview, summary="Read the publishing review"
+)
+def publishing_overview(project: OpenProjectDep) -> PublishingWorkflowOverview:
+    """Return the latest publishing run and the approved chapters it covers."""
+
+    root = project.layout.root
+    return PublishingWorkflowOverview(
+        run=engine.latest_typed(root, engine.PUBLISHING_WORKFLOW_TYPE),
+        **manuscript_module.manuscript_overview(root),
+    )
+
+
+@router.post(
+    "/publishing/start",
+    response_model=WorkflowRunSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start whole-novel review",
+)
+async def start_publishing_run(
+    project: OpenProjectDep, settings: SettingsDep
+) -> WorkflowRunSummary:
+    """Create a run that reviews the whole approved novel."""
+
+    return WorkflowRunSummary(
+        **engine.start_publishing(project.layout.root, settings.data_dir)
     )
 
 

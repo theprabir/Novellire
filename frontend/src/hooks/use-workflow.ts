@@ -23,6 +23,7 @@ import {
   fetchEditorialWorkflow,
   fetchMemoryOverview,
   fetchPlotWorkflow,
+  fetchPublishingWorkflow,
   fetchResearch,
   retryWorkflowRun,
   reviseConcept,
@@ -31,12 +32,14 @@ import {
   startCreativeWorkflow,
   startEditorialWorkflow,
   startPlotWorkflow,
+  startPublishingWorkflow,
   type BibleOverview,
   type ChapterOverview,
   type CreativeOverview,
   type EditorialOverview,
   type MemoryOverview,
   type PlotOverview,
+  type PublishingOverview,
   type ResearchOverview,
   type StartWorkflowInput,
   type WorkflowRun,
@@ -270,6 +273,25 @@ export interface ChapterWorkflow extends Omit<RunState<ChapterOverview>, "data">
   start: (chapterNumber: number, wordCountTarget: number | null) => Promise<boolean>;
   approveOutline: () => Promise<boolean>;
   approve: () => Promise<boolean>;
+}
+
+export interface PublishingWorkflow extends Omit<RunState<PublishingOverview>, "data"> {
+  overview: PublishingOverview | null;
+  start: () => Promise<boolean>;
+  approve: () => Promise<boolean>;
+}
+
+/** Whole-novel review, from every approved chapter. */
+export function usePublishingWorkflow(projectId: string | null): PublishingWorkflow {
+  const state = useRun(projectId, fetchPublishingWorkflow, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+
+  return {
+    ...state,
+    overview: state.data,
+    start: () => state.act(() => startPublishingWorkflow()),
+    approve: () => state.act(() => approveConcept(runId, {})),
+  };
 }
 
 export interface MemoryWorkflow extends Omit<RunState<MemoryOverview>, "data"> {

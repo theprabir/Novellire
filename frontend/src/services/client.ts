@@ -67,6 +67,7 @@ export interface ProjectLayoutSummary {
 export interface ProjectSettingsSummary {
   settings_version: number;
   editor_notes: string | null;
+  author_name: string | null;
 }
 
 export interface ProjectResponse {
@@ -258,6 +259,14 @@ export function openNovel(folder?: string): Promise<ProjectResponse> {
 
 export function closeNovel(): Promise<void> {
   return requestEmpty("/project/close", { method: "POST" });
+}
+
+/** Save the novel's own settings. Both fields are sent, so send the current values for the ones not edited. */
+export function updateProjectSettings(input: {
+  editor_notes: string | null;
+  author_name: string | null;
+}): Promise<ProjectResponse> {
+  return request<ProjectResponse>("/project/settings", { method: "PUT", body: input });
 }
 
 // -- backups, export and import ---------------------------------------------
@@ -659,6 +668,7 @@ export interface WorkflowRun {
   chapter_id: string | null;
   chapter_number: number | null;
   memory_counts: Record<string, number> | null;
+  publishing_counts: Record<string, number> | null;
   waiting_for: string | null;
   research_sources: ResearchSource[];
   research_notes: ResearchNote[];
@@ -921,6 +931,53 @@ export function startEditorialWorkflow(chapterNumber: number): Promise<WorkflowR
   return request<WorkflowRun>("/workflows/editorial/start", {
     method: "POST",
     body: { chapter_number: chapterNumber },
+  });
+}
+
+// -- publishing ----------------------------------------------------------------
+
+export interface PublishingChapter {
+  chapter_number: number;
+  title: string | null;
+  word_count: number;
+}
+
+export interface ManuscriptExport {
+  job_id: string;
+  format: string;
+  file: string;
+  filename: string;
+  size_bytes: number;
+  chapters: number;
+  word_count: number;
+  chapter_range: string;
+  status: string;
+  created_at: string | null;
+  exists: boolean;
+}
+
+export interface PublishingOverview {
+  run: WorkflowRun | null;
+  chapters: PublishingChapter[];
+  chapter_count: number;
+  word_count: number;
+  exports: ManuscriptExport[];
+}
+
+export function fetchPublishingWorkflow(): Promise<PublishingOverview> {
+  return request<PublishingOverview>("/workflows/publishing");
+}
+
+export function startPublishingWorkflow(): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/publishing/start", { method: "POST" });
+}
+
+export type ManuscriptFormat = "docx" | "markdown" | "txt";
+
+export function buildManuscript(format: ManuscriptFormat): Promise<ManuscriptExport> {
+  return request<ManuscriptExport>("/manuscript", {
+    method: "POST",
+    body: { format },
   });
 }
 

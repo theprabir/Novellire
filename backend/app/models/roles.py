@@ -53,6 +53,7 @@ ROLES: tuple[AgentRole, ...] = (
     AgentRole("style", "Style editing", 10, True),
     AgentRole("proofreading", "Proofreading", 10, True),
     AgentRole("memory", "Story memory", 11, True),
+    AgentRole("publishing", "Whole-novel review", 12, True),
 )
 
 _BY_ID = {role.role_id: role for role in ROLES}

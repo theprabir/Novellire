@@ -30,7 +30,7 @@ const INFO: api.ApiInfoResponse = {
     chapter_production: "available",
     editorial_review: "available",
     narrative_memory: "available",
-    manuscript_export: "under_development",
+    manuscript_export: "available",
   },
 };
 
@@ -245,7 +245,7 @@ const PROJECT: api.ProjectResponse = {
     settings: ".novellire/settings.json",
     documents: ["StoryBible", "Chapters"],
   },
-  settings: { settings_version: 1, editor_notes: null },
+  settings: { settings_version: 1, editor_notes: null, author_name: null },
 };
 
 const EMPTY_FOLDER: api.ProjectFolderInspection = {
@@ -360,6 +360,7 @@ describe("App shell", () => {
     vi.spyOn(api, "createNovel").mockResolvedValue(PROJECT);
     vi.spyOn(api, "openNovel").mockResolvedValue(PROJECT);
     vi.spyOn(api, "closeNovel").mockResolvedValue(undefined);
+    vi.spyOn(api, "updateProjectSettings").mockResolvedValue(PROJECT);
     vi.spyOn(api, "listBackups").mockResolvedValue([]);
     vi.spyOn(api, "createBackup").mockResolvedValue({
       backup_type: "manual",
@@ -460,6 +461,27 @@ describe("App shell", () => {
       updates: [],
       rejected_chapters: [],
       rejected_counts: { cancelled_runs: 0, dismissed_audits: 0 },
+    });
+    vi.spyOn(api, "fetchPublishingWorkflow").mockResolvedValue({
+      run: null,
+      chapters: [],
+      chapter_count: 0,
+      word_count: 0,
+      exports: [],
+    });
+    vi.spyOn(api, "startPublishingWorkflow").mockResolvedValue(developmentRun());
+    vi.spyOn(api, "buildManuscript").mockResolvedValue({
+      job_id: "job-1",
+      format: "docx",
+      file: "Manuscript/exports/the-lighthouse-2026.docx",
+      filename: "the-lighthouse-2026.docx",
+      size_bytes: 2048,
+      chapters: 1,
+      word_count: 12,
+      chapter_range: "1",
+      status: "completed",
+      created_at: "2026-01-01T12:00:00Z",
+      exists: true,
     });
     vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
     vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
@@ -729,7 +751,7 @@ describe("App shell", () => {
     expect(featureList).toHaveTextContent("Conversations and chat historyAvailable");
     expect(featureList).toHaveTextContent("AI providers and modelsAvailable");
     expect(featureList).toHaveTextContent("Writing workflows and approvalsAvailable");
-    expect(featureList).toHaveTextContent("Manuscript export (DOCX)Under development (Phase 12)");
+    expect(featureList).toHaveTextContent("Manuscript exportAvailable");
   });
 
   it("starts creative development from an idea", async () => {
@@ -1236,6 +1258,122 @@ describe("App shell", () => {
     await waitFor(() => expect(api.checkMemoryImpact).toHaveBeenCalledWith("diary"));
     expect((await screen.findAllByText(/Who wrote the diary/)).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Open question")).toBeInTheDocument();
+  });
+
+  it("shows the approved chapters, builds a manuscript and reviews the whole novel", async () => {
+    const exportRecord: api.ManuscriptExport = {
+      job_id: "job-1",
+      format: "docx",
+      file: "Manuscript/exports/the-lighthouse-2026.docx",
+      filename: "the-lighthouse-2026.docx",
+      size_bytes: 2048,
+      chapters: 1,
+      word_count: 12,
+      chapter_range: "1",
+      status: "completed",
+      created_at: "2026-01-01T12:00:00Z",
+      exists: true,
+    };
+    vi.spyOn(api, "fetchPublishingWorkflow").mockResolvedValue({
+      run: null,
+      chapters: [{ chapter_number: 1, title: "The lamp room", word_count: 12 }],
+      chapter_count: 1,
+      word_count: 12,
+      exports: [exportRecord],
+    });
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Publishing" }));
+
+    expect(await screen.findByText(/The lamp room/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Download/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Build manuscript" }));
+    await waitFor(() => expect(api.buildManuscript).toHaveBeenCalledWith("docx"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Review the whole novel" }));
+    await waitFor(() => expect(api.startPublishingWorkflow).toHaveBeenCalled());
+  });
+
+  it("shows an error when the manuscript build fails", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.spyOn(api, "fetchPublishingWorkflow").mockResolvedValue({
+      run: null,
+      chapters: [{ chapter_number: 1, title: "The lamp room", word_count: 12 }],
+      chapter_count: 1,
+      word_count: 12,
+      exports: [],
+    });
+    vi.mocked(api.buildManuscript).mockRejectedValue(
+      new api.ApiProblem("The manuscript could not be built because no chapter is approved yet.", "api_error"),
+    );
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Publishing" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Build manuscript" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The manuscript could not be built because no chapter is approved yet.",
+    );
+    expect(api.buildManuscript).toHaveBeenCalledWith("docx");
+  });
+
+  it("saves the author name for the manuscript title page", async () => {
+    const savedProject: api.ProjectResponse = {
+      ...PROJECT,
+      settings: { settings_version: 1, editor_notes: null, author_name: "Elin Marek" },
+    };
+    vi.mocked(api.fetchProject)
+      .mockResolvedValueOnce(PROJECT)
+      .mockResolvedValue(savedProject);
+    vi.mocked(api.updateProjectSettings).mockResolvedValue(savedProject);
+    vi.mocked(api.fetchProject).mockResolvedValue(savedProject);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const field = await screen.findByLabelText("Author name on the title page");
+    expect(field).toHaveValue("");
+    await userEvent.type(field, "Elin Marek");
+    await userEvent.click(screen.getByRole("button", { name: "Save author name" }));
+
+    await waitFor(() =>
+      expect(api.updateProjectSettings).toHaveBeenCalledWith({
+        editor_notes: null,
+        author_name: "Elin Marek",
+      }),
+    );
+    expect(await screen.findByText("Author name saved.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Author name on the title page")).toHaveValue("Elin Marek");
+  });
+
+  it("updates the author field when reloaded settings carry a new name", async () => {
+    const reloadedProject: api.ProjectResponse = {
+      ...PROJECT,
+      settings: { settings_version: 1, editor_notes: null, author_name: "E. Marek" },
+    };
+    vi.mocked(api.fetchProject)
+      .mockResolvedValueOnce(PROJECT)
+      .mockResolvedValue(reloadedProject);
+    vi.mocked(api.updateProjectSettings).mockResolvedValue(reloadedProject);
+
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const field = await screen.findByLabelText("Author name on the title page");
+    expect(field).toHaveValue("");
+    await userEvent.type(field, "Elin Marek");
+    await userEvent.click(screen.getByRole("button", { name: "Save author name" }));
+
+    expect(await screen.findByText("Author name saved.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Author name on the title page")).toHaveValue("E. Marek"),
+    );
   });
 
   it("switches the theme from the toolbar", async () => {

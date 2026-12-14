@@ -41,7 +41,7 @@ _IMPLEMENTATION_STATUS: dict[str, str] = {
     "chapter_production": "available",
     "editorial_review": "available",
     "narrative_memory": "available",
-    "manuscript_export": "under_development",
+    "manuscript_export": "available",
     "backup": "available",
     "import_export": "available",
 }

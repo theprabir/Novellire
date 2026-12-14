@@ -97,6 +97,7 @@ def project_response(project: OpenProject) -> ProjectResponse:
         settings=ProjectSettingsSummary(
             settings_version=settings_document.settings_version,
             editor_notes=settings_document.editor_notes,
+            author_name=settings_document.author_name,
         ),
     )
 
@@ -229,7 +230,10 @@ def update_settings(
 
     layout = project.layout
     current = _read_project_settings(layout)
-    updated = current.model_copy(update={"editor_notes": payload.editor_notes})
+    updated = current.model_copy(update={
+        "editor_notes": payload.editor_notes,
+        "author_name": payload.author_name,
+    })
     write_json_atomic(layout.settings_path, updated.model_dump(mode="json"), overwrite=True)
     return project_response(project)
 

@@ -41,7 +41,7 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Research and Story Bible | Stored steps, research pause, approval writes canon and files | Phase 7 ✅ |
 | Plot architecture | Master plot, mystery, timeline, arcs, chapter outlines, validation; approval writes canon and files under `Plot/` | Phase 8 ✅ |
 
-| Documents | python-docx | Phase 12 |
+| Documents | python-docx | Phase 12 ✅ |
 
 ## 3. Installation data versus project data
 
@@ -144,6 +144,7 @@ frontend/src/
 | 9 | Chapter production | ✅ Completed |
 | 10 | Editorial system | ✅ Completed |
 | 11 | Narrative memory | ✅ Completed |
+| 12 | Publishing: manuscript compilation, DOCX formatting, export, whole-novel review | ✅ Completed |
 | 12 | Publishing (DOCX) | Planned |
 | 13 | Installer and distribution | Planned |
 

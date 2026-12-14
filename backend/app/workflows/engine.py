@@ -19,6 +19,13 @@ reads the approved text and lists what the chapter established: a summary,
 story facts, who knows what, events, open questions and clue changes. Only the
 approval stores that list as narrative memory, in the same transaction as the
 chapter itself, and the next chapter context reads the stored memory.
+
+The publishing workflow reviews the finished novel as a whole: a built-in
+context step gathers every approved chapter, the plan, the open threads and
+the clue ledger, then a model review writes a whole-novel editorial report.
+Only the author's approval stores the report and writes the manuscript files.
+The review never rewrites a chapter: the author's own chapter and editorial
+approvals stay the only way chapter text changes.
 """
 
 from __future__ import annotations
@@ -74,6 +81,7 @@ BIBLE_WORKFLOW_TYPE = "research_and_story_bible"
 PLOT_WORKFLOW_TYPE = "plot_architecture"
 CHAPTER_WORKFLOW_TYPE = "chapter_production"
 EDITORIAL_WORKFLOW_TYPE = "editorial_review"
+PUBLISHING_WORKFLOW_TYPE = "publishing"
 
 STATUS_RUNNING = "running"
 STATUS_WAITING = "waiting_author"
@@ -130,6 +138,13 @@ EDITORIAL_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 #: (step key, title, model role; no role means a human step)
+PUBLISHING_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
+    ("context", "Finished novel context", "publishing"),
+    ("whole_novel_review", "Whole-novel review", "publishing"),
+    ("approval", "Your approval", None),
+)
+
+#: (step key, title, model role; no role means a human step)
 BIBLE_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("scenario", "Research plan", "research"),
     ("dossier", "Research dossier", "research"),
@@ -154,6 +169,9 @@ STEP_ROLES_BY_WORKFLOW: dict[str, dict[str, str]] = {
     },
     EDITORIAL_WORKFLOW_TYPE: {
         key: role for key, _, role in EDITORIAL_STEP_DEFINITIONS if role
+    },
+    PUBLISHING_WORKFLOW_TYPE: {
+        key: role for key, _, role in PUBLISHING_STEP_DEFINITIONS if role
     },
 }
 
@@ -364,6 +382,7 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "chapter_id": data.get("chapter_id") or output.get("chapter_id"),
         "chapter_number": data.get("chapter_number"),
         "memory_counts": output.get("memory_counts"),
+        "publishing_counts": output.get("publishing_counts"),
         "waiting_for": (
             _PAUSE_AFTER.get(run.workflow_type, {}).get(run.current_step or "")
             if run.status == STATUS_WAITING
@@ -585,6 +604,9 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         )
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         data["final_text"] = _text(steps, "chapter_draft")
+    if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
+        data["novel_context"] = _text(steps, "context")
+        data["chapter_count"] = int(data.get("chapter_count") or 0)
     return data
 
 
@@ -893,6 +915,7 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
 
             if step.step_key == "context" and run.workflow_type in (
                 CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE,
+                PUBLISHING_WORKFLOW_TYPE,
             ):
                 _set_step(
                     root,
@@ -905,7 +928,10 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
                 )
                 number = int(_load_json(run.input_data).get("chapter_number") or 1)
                 try:
-                    text = _chapter_context(root, number)
+                    if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
+                        text = _novel_context(root)
+                    else:
+                        text = _chapter_context(root, number)
                 except Exception:
                     logger.exception("The chapter context step failed")
                     text = ""
@@ -2718,6 +2744,197 @@ def start_editorial(
     return run_dict(root, _require_run(root, run_id))
 
 
+def _novel_context(root: Path) -> str:
+    """Build the whole-novel context for the finishing review (built-in step)."""
+
+    parts: list[str] = []
+    bible = latest_bible(root)
+    if bible is not None:
+        parts.append(f"Approved Story Bible: {bible.title}\n{bible.overview}")
+    plan = latest_plan(root)
+    if plan is not None:
+        parts.append(f"Approved plot plan: {plan.title}")
+        if plan.master_plot:
+            parts.append(f"Master plot:\n{plan.master_plot}")
+        if plan.mystery:
+            parts.append(f"Mystery architecture:\n{plan.mystery}")
+        outline = _format_sections(
+            json.loads(plan.chapter_outlines_data or "[]"), "Chapter", "title"
+        )
+        if outline:
+            parts.append(f"Approved chapter outlines:\n{outline}")
+    with session_scope(root) as session:
+        project_id = _project_id(root)
+        chapters = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == project_id)
+            .where(Chapter.is_approved == True)  # noqa: E712
+            .order_by(Chapter.chapter_number)
+        ).all()
+        parts.append(
+            f"The novel has {len(chapters)} approved chapter(s)."
+        )
+        for row in chapters:
+            content = row.approved_content or ""
+            parts.append(
+                f"Approved chapter {row.chapter_number}"
+                f" ({row.title or 'no title'}), complete:\n{content[:6000]}"
+            )
+        summaries = session.scalars(
+            select(ChapterSummary)
+            .where(ChapterSummary.project_id == project_id)
+            .order_by(ChapterSummary.chapter_number)
+        ).all()
+        if summaries:
+            parts.append("Chapter summaries:")
+            parts += [
+                f"- Chapter {row.chapter_number}: {row.summary}" for row in summaries
+            ]
+        threads = session.scalars(
+            select(UnresolvedThread)
+            .where(UnresolvedThread.project_id == project_id)
+            .order_by(UnresolvedThread.opened_chapter, UnresolvedThread.created_at)
+        ).all()
+        if threads:
+            parts.append("Open questions and threads:")
+            parts += [
+                f"- {row.title} ({row.status}"
+                + (f", opened in chapter {row.opened_chapter}" if row.opened_chapter else "")
+                + (f", answered in chapter {row.resolved_chapter}" if row.resolved_chapter else "")
+                + ")"
+                + (f": {row.detail}" if row.detail else "")
+                for row in threads
+            ]
+        clues = session.scalars(
+            select(Clue)
+            .where(Clue.project_id == project_id)
+            .order_by(Clue.introduced_chapter, Clue.created_at)
+        ).all()
+        if clues:
+            parts.append("Clue ledger:")
+            parts += [
+                f"- {row.description} ({row.resolution_status}"
+                + (
+                    f", introduced in chapter {row.introduced_chapter}"
+                    if row.introduced_chapter else ""
+                )
+                + (f", resolved in chapter {row.resolved_chapter}" if row.resolved_chapter else "")
+                + ")"
+                for row in clues
+            ]
+        entries = session.scalars(
+            select(TimelineEntry)
+            .where(TimelineEntry.project_id == project_id)
+            .where(TimelineEntry.is_approved == True)  # noqa: E712
+            .order_by(TimelineEntry.related_chapter, TimelineEntry.created_at)
+        ).all()
+        if entries:
+            parts.append("Approved story timeline:")
+            parts += [
+                f"- {row.title} ({row.story_date}"
+                + (f", chapter {row.related_chapter}" if row.related_chapter else "")
+                + ")"
+                + (f": {row.description}" if row.description else "")
+                for row in entries
+            ]
+        audits = session.scalars(
+            select(AuditReport)
+            .where(AuditReport.project_id == project_id)
+            .where(AuditReport.status == "open")
+            .order_by(AuditReport.created_at)
+        ).all()
+        if audits:
+            parts.append("Still-open editorial findings:")
+            parts += [
+                f"- Chapter {row.chapter_id or '?'} {row.audit_type} "
+                f"({row.severity}): {row.description}"
+                for row in audits
+            ]
+    return "\n\n".join(part for part in parts if part)
+
+
+def _approved_count(root: Path) -> int:
+    with session_scope(root) as session:
+        return len(session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.is_approved == True)  # noqa: E712
+        ).all())
+
+
+def start_publishing(root: Path, data_dir: Path) -> dict[str, Any]:
+    """Create a finishing run that reviews the whole approved novel."""
+
+    count = _approved_count(root)
+    if count == 0:
+        raise WorkflowStateError(
+            "There is no approved chapter to review. "
+            "Approve a chapter in Chapter production first."
+        )
+    chosen = selection.select_for_role(data_dir, "publishing")
+    if chosen.profile is None:
+        raise WorkflowModelError(chosen.reason)
+    current = latest_typed(root, PUBLISHING_WORKFLOW_TYPE)
+    if current and current["status"] in (STATUS_RUNNING, STATUS_WAITING):
+        raise WorkflowStateError(
+            "A publishing review is already open. Finish it, resume it, "
+            "or cancel it first."
+        )
+    with session_scope(root) as session:
+        run = WorkflowRun(
+            project_id=_project_id(root),
+            workflow_type=PUBLISHING_WORKFLOW_TYPE,
+            status=STATUS_RUNNING,
+            current_step="context",
+            input_data=_json({"chapter_count": count, "revisions": []}),
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.run_id
+        for key, title, _role in PUBLISHING_STEP_DEFINITIONS:
+            session.add(WorkflowStep(run_id=run_id, step_key=key, title=title))
+    _launch(root, data_dir, run_id)
+    return run_dict(root, _require_run(root, run_id))
+
+
+def _approve_publishing(root: Path, run_id: str) -> dict[str, Any]:
+    """Store the approved whole-novel report. Chapters themselves never change."""
+
+    run = _require_run(root, run_id)
+    _require_waiting(root, run, "approval")
+    steps = _steps(root, run_id)
+    report = _text(steps, "whole_novel_review")
+    if not report:
+        raise WorkflowStateError("There is no whole-novel review to approve.")
+    data = _load_json(run.input_data)
+    count = _approved_count(root)
+    approval = next((s for s in steps if s.step_key == "approval"), None)
+    counts = {"chapters": count, "findings": len(_parse_audit_findings(report))}
+    with session_scope(root) as session:
+        stored = session.get(WorkflowRun, run_id)
+        if stored is not None:
+            stored.status = STATUS_COMPLETED
+            stored.current_step = "approval"
+            stored.output_data = _json({
+                "chapter_count": int(data.get("chapter_count") or count),
+                "publishing_counts": counts,
+            })
+            stored.completed_at = _now()
+            stored.error = None
+            session.add(stored)
+        if approval is not None:
+            row = session.get(WorkflowStep, approval.step_id)
+            if row is not None:
+                row.status = "done"
+                row.finished_at = _now()
+                session.add(row)
+    _write_markdown(
+        root / "Reports" / "whole_novel_review.md",
+        f"# Whole-novel review\n\n{report}",
+    )
+    return run_dict(root, _require_run(root, run_id))
+
+
 def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
     run = _require_run(root, run_id)
     _require_waiting(root, run, "approval")
@@ -2841,6 +3058,8 @@ def approve(
     """Author approval. Bible runs write a Story Bible; creative runs write a concept."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
+        return _approve_publishing(root, run_id)
     if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
         return _approve_editorial(root, run_id)
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
@@ -2893,6 +3112,10 @@ def revise(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, A
     """The author asks for changes; the work after the first pause runs again."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
+        return _revise_at_approval(
+            root, data_dir, run_id, note=note, keep_steps={"context"},
+        )
     if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
         return _revise_at_approval(
             root, data_dir, run_id, note=note, keep_steps={"context"},
@@ -2966,6 +3189,8 @@ __all__ = [
     "EDITORIAL_WORKFLOW_TYPE",
     "PLOT_STEP_DEFINITIONS",
     "PLOT_WORKFLOW_TYPE",
+    "PUBLISHING_STEP_DEFINITIONS",
+    "PUBLISHING_WORKFLOW_TYPE",
     "STEP_DEFINITIONS",
     "WORKFLOW_TYPE",
     "WorkflowInputError",
@@ -3003,5 +3228,6 @@ __all__ = [
     "start_chapter",
     "start_editorial",
     "start_plot",
+    "start_publishing",
     "story_impact",
 ]

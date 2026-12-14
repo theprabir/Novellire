@@ -2,14 +2,14 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 11 of 13 complete — Narrative memory. Current version `0.11.0`.**
+> **Status: Phase 12 of 13 complete — Publishing. Current version `0.12.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
 > **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
 > **Research and Story Bible** builds the bible from the approved concept: a research plan, a pause for your sources and notes, then the dossier, characters, world, relationships and timeline. Only your approval saves the bible as canon.
 > **Plot architecture** builds the plot plan from the approved bible: master plot, mystery architecture, story timeline, character arcs, chapter outlines and a validation. Only your approval saves the plan as canon.
 > **Chapter production** writes one chapter from the approved plot plan: it builds the story context, writes a detailed outline for your approval, then writes the draft. Only your approval of the chapter saves it as canon.
-> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Manuscript export is **not available yet**, and the interface says so explicitly.
+> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Publishing builds a formatted manuscript file from the approved chapters and reviews the whole novel.
 
 ---
 
@@ -56,7 +56,7 @@ Novellire is designed around three ideas:
 | Chapter production | ✅ Phase 9 |
 | Editorial system (audits, repair, proofreading) | ✅ Phase 10 |
 | Narrative memory (summaries, facts, knowledge, open questions) | ✅ Phase 11 |
-| Manuscript export (DOCX) | ⏳ Phase 12 |
+| Manuscript export (DOCX) and whole-novel review | ✅ Phase 12 |
 | Windows installer and distribution | ⏳ Phase 13 |
 
 The full roadmap, architecture and mandatory requirements are defined in the project specification (`AGENTS.md`, kept locally and intentionally not committed to Git).

@@ -84,6 +84,7 @@ class ProjectSettingsDocument(BaseModel):
 
     settings_version: int = Field(default=1, ge=1)
     editor_notes: str | None = None
+    author_name: str | None = Field(default=None, max_length=200)
 
 
 class ProjectMarker(BaseModel):

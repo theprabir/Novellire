@@ -19,6 +19,7 @@ import { SettingsView } from "./ui/settings-view";
 import { ThemeSwitcher } from "./ui/theme-switcher";
 import { BackupPanel } from "./ui/backup-panel";
 import { NovelOverview } from "./ui/novel-overview";
+import { NovelSettingsPanel } from "./ui/novel-settings-panel";
 import { NovelWelcome } from "./ui/novel-welcome";
 import { TransferPanel } from "./ui/transfer-panel";
 import { WorkflowView } from "./ui/workflow-view";
@@ -27,6 +28,7 @@ import { PlotView } from "./ui/plot-view";
 import { ChapterView } from "./ui/chapter-view";
 import { EditorialView } from "./ui/editorial-view";
 import { MemoryView } from "./ui/memory-view";
+import { PublishingView } from "./ui/publishing-view";
 import { useBackendConnection } from "./hooks/use-connection";
 import { useConversations } from "./hooks/use-conversations";
 import { useProject } from "./hooks/use-project";
@@ -49,11 +51,7 @@ const FEATURE_LABELS: Record<string, string> = {
   chapter_production: "Chapter production",
   editorial_review: "Editorial review",
   narrative_memory: "Story memory",
-  manuscript_export: "Manuscript export (DOCX)",
-};
-
-const FEATURE_PHASES: Record<string, string> = {
-  manuscript_export: "Phase 12",
+  manuscript_export: "Manuscript export",
 };
 
 export function formatUptime(seconds: number): string {
@@ -237,9 +235,7 @@ export function App() {
                       <li key={feature} className={`features__item features__item--${state}`}>
                         <span>{FEATURE_LABELS[feature] ?? feature}</span>
                         <span className="features__state">
-                          {state === "available"
-                            ? "Available"
-                            : `Under development${FEATURE_PHASES[feature] ? ` (${FEATURE_PHASES[feature]})` : ""}`}
+                          {state === "available" ? "Available" : "Under development"}
                         </span>
                       </li>
                     ))}
@@ -339,6 +335,14 @@ export function App() {
               />
             ) : null}
 
+            {view === "publishing" ? (
+              <PublishingView
+                key={`publishing-${project.project.id}`}
+                projectId={project.project.id}
+                projectName={project.project.name}
+              />
+            ) : null}
+
             {view === "project" ? (
               <div className="panels">
                 <NovelOverview project={project} busy={session.busy} onClose={session.close} />
@@ -349,6 +353,7 @@ export function App() {
 
             {view === "settings" ? (
               <div className="panels">
+                <NovelSettingsPanel settings={project.settings} onSaved={session.reload} />
                 <SettingsView />
                 <div className="grid">
                   <Panel title="Service status" description="Reported by the running Novellire backend.">
@@ -413,9 +418,7 @@ export function App() {
                             <li key={feature} className={`features__item features__item--${state}`}>
                               <span>{FEATURE_LABELS[feature] ?? feature}</span>
                               <span className="features__state">
-                                {state === "available"
-                                  ? "Available"
-                                  : `Under development${FEATURE_PHASES[feature] ? ` (${FEATURE_PHASES[feature]})` : ""}`}
+                                {state === "available" ? "Available" : "Under development"}
                               </span>
                             </li>
                           ))}

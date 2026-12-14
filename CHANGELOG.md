@@ -27,6 +27,35 @@ Rules:
 
 ---
 
+## [0.12.0] — Phase 12: Publishing
+
+Novellire now finishes the novel. A Publishing screen builds one formatted manuscript file from every
+approved chapter, in order, with a title page, a contents list, one page per chapter, page numbers
+and a running header. The same screen reviews the whole finished novel and writes one whole-novel
+report; only the author approval saves that report, and approval never rewrites a chapter. Phase 12
+is complete.
+
+### Added — Backend (`backend/`)
+
+- Manuscript: a new module compiles only approved chapters, in chapter order, into a Word file with
+  a title page, a contents list, chapter headings, page breaks, page numbers and a running header.
+  Markdown and plain-text builds use the same approved chapters. Each build is recorded as an export
+  job and stays downloadable from inside the novel.
+- Workflow engine: a publishing run with a built-in whole-novel context step, one whole-novel review
+  step and the usual approval pause. Only approval saves the report file and its counts. Revise and
+  cancel write nothing, and the review never changes a chapter.
+- Roles: a new whole-novel review role for Phase 12, available when a model is connected.
+- Settings: the novel settings now keep an optional author name for the title page.
+
+### Added — Interface (`frontend/`)
+
+- Publishing screen: the approved chapters, the manuscript build with its download list, and the
+  whole-novel review with the usual approval pause.
+- Sidebar: a Publishing entry after Story memory. The Settings feature list now shows Manuscript
+  export as available.
+
+---
+
 ## [0.11.0] — Phase 11: Narrative memory
 
 Novellire now remembers what each approved chapter established. After the chapter text is final, a

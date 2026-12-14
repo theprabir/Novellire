@@ -73,6 +73,7 @@ class ProjectSettingsSummary(BaseModel):
 
     settings_version: int
     editor_notes: str | None = None
+    author_name: str | None = None
 
 
 class ProjectLayoutSummary(BaseModel):
@@ -133,6 +134,7 @@ class UpdateProjectSettingsRequest(BaseModel):
     """Body of ``PUT /api/project/settings``."""
 
     editor_notes: str | None = Field(default=None, max_length=4000)
+    author_name: str | None = Field(default=None, max_length=200)
 
 
 class ShutdownResponse(BaseModel):
@@ -379,6 +381,7 @@ class WorkflowRunSummary(BaseModel):
     chapter_id: str | None = None
     chapter_number: int | None = None
     memory_counts: dict[str, int] | None = None
+    publishing_counts: dict[str, int] | None = None
     waiting_for: str | None = None
     research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
     research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
@@ -677,6 +680,51 @@ class ImpactResponse(BaseModel):
     query: str
     found: list[ImpactHit] = Field(default_factory=list)
     count: int = 0
+
+
+class PublishingChapterSummary(BaseModel):
+    """One approved chapter that goes into the manuscript."""
+
+    chapter_number: int
+    title: str | None = None
+    word_count: int = 0
+
+
+class ManuscriptExportSummary(BaseModel):
+    """One finished manuscript build."""
+
+    job_id: str
+    format: str
+    file: str = Field(description="Path inside the novel folder.")
+    filename: str
+    size_bytes: int
+    chapters: int = 0
+    word_count: int = 0
+    chapter_range: str = ""
+    status: str
+    created_at: datetime | str | None = None
+    exists: bool = True
+
+
+class ManuscriptOverviewResponse(BaseModel):
+    """Response of ``GET /api/manuscript``."""
+
+    chapters: list[PublishingChapterSummary] = Field(default_factory=list)
+    chapter_count: int = 0
+    word_count: int = 0
+    exports: list[ManuscriptExportSummary] = Field(default_factory=list)
+
+
+class ManuscriptBuildRequest(BaseModel):
+    """Body of ``POST /api/manuscript``."""
+
+    format: Literal["docx", "markdown", "txt"] = "docx"
+
+
+class PublishingWorkflowOverview(ManuscriptOverviewResponse):
+    """Response of ``GET /api/workflows/publishing``."""
+
+    run: WorkflowRunSummary | None = None
 
 
 class StartEditorialRequest(BaseModel):

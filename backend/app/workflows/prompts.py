@@ -697,6 +697,35 @@ def validation_messages(concept: str, critique: str) -> list[dict[str, str]]:
     ]
 
 
+def whole_novel_review_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [str(data.get("novel_context") or "")]
+    count = data.get("chapter_count")
+    count_text = (
+        f"The novel has {count} approved chapter(s). "
+        if isinstance(count, int) and count > 0 else ""
+    )
+    parts.append(
+        "Task: review the finished novel as a whole. " + count_text +
+        "Check the overall plot, character arcs and endings, narrative "
+        "consistency, whether mysteries are resolved, still-open questions, "
+        "the timeline, pacing, repetition, dialogue, tone, chapter "
+        "transitions, the opening and the ending, and language quality. "
+        "Write one numbered finding per issue, each in the form "
+        "'N. <severity>: <category>: <what is wrong>'. Severity is one of "
+        "critical, high, medium, low or advisory. End with a verdict of "
+        "'Ready to publish' or 'Needs work', then one short paragraph on the "
+        "three most important remaining changes. Do not rewrite any chapter, "
+        "do not invent new plot, and do not claim anything is approved."
+    )
+    note = _revision_note(data, "the whole-novel review")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str]]:
     """Build the messages for one workflow step from stored inputs and results."""
 
@@ -765,6 +794,8 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return proofreading_messages(data)
     if step_key == "memory_update":
         return memory_update_messages(data)
+    if step_key == "whole_novel_review":
+        return whole_novel_review_messages(data)
     raise KeyError(step_key)
 
 
@@ -796,4 +827,5 @@ __all__ = [
     "repair_messages",
     "scenario_messages",
     "validation_messages",
+    "whole_novel_review_messages",
 ]
