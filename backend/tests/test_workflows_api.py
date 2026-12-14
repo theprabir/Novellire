@@ -233,6 +233,41 @@ class FakeModel:
                 answer = "Wind pressed at the glass. Mara climbed at dawn instead."
             else:
                 answer = "Mara climbed to the lamp room before dawn and opened the diary."
+        elif "audit this chapter against the approved master plot" in text:
+            answer = (
+                "1. Medium \u2014 Pacing: The entry arrives late.\n"
+                "Verdict: Needs work\n\nWhat already works:\n- The hook holds."
+            )
+        elif "audit this chapter for continuity" in text:
+            answer = (
+                "1. High \u2014 Facts: Mara reads the entry twice.\n"
+                "Verdict: Needs work\n\nWhat already works:\n- Names agree."
+            )
+        elif (
+            "audit this chapter for mystery fairness" in text
+            or "audit this chapter for character" in text
+            or "audit this chapter for style" in text
+        ):
+            answer = "No problems found."
+        elif "recheck this repaired chapter" in text:
+            if "Second repair text." in text:
+                answer = "1. Still open: pacing\nVerdict: Needs work"
+            else:
+                answer = "1. Fixed\nVerdict: Ready"
+        elif "proofread this chapter" in text:
+            if "dawn instead" in text:
+                answer = "Wind pressed at the glass. Mara climbed at dawn instead."
+            elif "Second repair text." in text:
+                answer = "Second repair text, proofread."
+            else:
+                answer = "Mara finds the diary wet on the desk."
+        elif "repair this chapter" in text:
+            if "Make the entry colder" in text:
+                answer = "Wind pressed at the glass. Mara climbs at dawn instead."
+            elif "Still open:" in text:
+                answer = "Second repair text."
+            else:
+                answer = "Mara finds the diary wet on the desk."
         elif "validate this plot plan" in text:
             answer = (
                 "1. Medium — Chapter 1 carries two clues.\n"
@@ -897,3 +932,153 @@ def test_chapter_roles_are_available(client: TestClient) -> None:
 
     assert roles["chapter_planning"]["available"] is True
     assert roles["writing"]["available"] is True
+
+
+def approve_chapter_one(client: TestClient) -> None:
+    approve_plot(client)
+    run = start_chapter(client, 1)
+    waiting_at(client, run["run_id"], "outline_approval")
+    client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(client, run["run_id"], "approval")
+    response = client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert response.status_code == 200, response.text
+
+
+def test_editorial_needs_an_approved_chapter(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    response = app_client.post(
+        "/api/workflows/editorial/start", json={"chapter_number": 1}
+    )
+
+    assert response.status_code == 409
+    assert "chapter" in response.json()["error"]["message"].lower()
+
+
+def test_editorial_run_audits_repairs_and_approves(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_chapter_one(app_client)
+    response = app_client.post(
+        "/api/workflows/editorial/start", json={"chapter_number": 1}
+    )
+    assert response.status_code == 201, response.text
+    run_id = response.json()["run_id"]
+
+    ready = waiting_at(app_client, run_id, "approval")
+    assert ready["workflow_type"] == "editorial_review"
+    assert ready["waiting_for"] is None
+    assert step(ready, "audit_plot")["status"] == "done"
+    assert "Pacing" in step(ready, "audit_plot")["output"]
+    assert "Facts" in step(ready, "audit_continuity")["output"]
+    assert step(ready, "repair")["status"] == "done"
+    assert step(ready, "recheck")["status"] == "done"
+    assert step(ready, "proofreading")["status"] == "done"
+    # The first recheck said Ready, so the second repair cycle is skipped.
+    assert step(ready, "repair2")["status"] == "skipped"
+    assert step(ready, "repair2")["output"] is None
+    assert step(ready, "recheck2")["status"] == "skipped"
+    # The approved chapter is unchanged until the editorial approval.
+    chapter = app_client.get("/api/workflows/chapter").json()["chapters"][0]
+    assert "Mara climbed" in chapter["approved_content"]
+    assert app_client.get("/api/workflows/editorial").json()["audits"] == []
+
+    approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "completed"
+    assert approved.json()["chapter_number"] == 1
+
+    overview = app_client.get("/api/workflows/editorial").json()
+    audits = overview["audits"]
+    assert len(audits) == 2
+    assert audits[0]["audit_type"] == "plot"
+    assert audits[0]["severity"] == "medium"
+    assert audits[0]["category"] == "Pacing"
+    assert audits[1]["audit_type"] == "continuity"
+    assert audits[1]["severity"] == "high"
+
+    chapter = overview["chapters"][0]
+    assert chapter["is_approved"] is True
+    assert chapter["current_draft_version"] == 2
+    assert "finds the diary wet" in chapter["approved_content"]
+
+    base = launch_folder / "Chapters" / "Chapter_001"
+    assert (base / "audits.md").is_file()
+    assert "Pacing" in (base / "audits.md").read_text(encoding="utf-8")
+    assert "finds the diary wet" in (base / "approved.md").read_text(encoding="utf-8")
+    # Editorial approval must not erase the outline saved by chapter production.
+    assert "Scene 1" in (base / "outline.md").read_text(encoding="utf-8")
+
+
+def test_editorial_can_be_revised_at_approval(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_chapter_one(app_client)
+    response = app_client.post(
+        "/api/workflows/editorial/start", json={"chapter_number": 1}
+    )
+    run_id = response.json()["run_id"]
+    waiting_at(app_client, run_id, "approval")
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run_id}/revise",
+        json={"note": "Make the entry colder."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run_id, "approval")
+    assert ready["revisions"] == ["Make the entry colder."]
+    assert "dawn instead" in step(ready, "proofreading")["output"]
+
+    approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    chapter = app_client.get("/api/workflows/editorial").json()["chapters"][0]
+    assert "dawn instead" in chapter["approved_content"]
+
+
+def test_editorial_runs_second_repair_when_recheck_needs_work(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_chapter_one(app_client)
+    response = app_client.post(
+        "/api/workflows/editorial/start", json={"chapter_number": 1}
+    )
+    run_id = response.json()["run_id"]
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run_id}/revise",
+        json={"note": "Still open: the pacing is slow."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run_id, "approval")
+
+    assert step(ready, "repair")["status"] == "done"
+    assert "Needs work" in step(ready, "recheck")["output"]
+    assert step(ready, "repair2")["status"] == "done"
+    assert "Second repair text" in step(ready, "repair2")["output"]
+    assert step(ready, "recheck2")["status"] == "done"
+    assert step(ready, "proofreading")["status"] == "done"
+    assert "Second repair text, proofread." in step(ready, "proofreading")["output"]
+
+    approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    chapter = app_client.get("/api/workflows/editorial").json()["chapters"][0]
+    assert "Second repair text, proofread." in chapter["approved_content"]
+    outline = (
+        launch_folder / "Chapters" / "Chapter_001" / "outline.md"
+    ).read_text(encoding="utf-8")
+    assert "Scene 1" in outline
+
+
+def test_editorial_roles_are_available(client: TestClient) -> None:
+    roles = {role["role_id"]: role for role in client.get("/api/models").json()["roles"]}
+
+    assert roles["continuity"]["available"] is True
+    assert roles["character"]["available"] is True
+    assert roles["style"]["available"] is True
+    assert roles["proofreading"]["available"] is True

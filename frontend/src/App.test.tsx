@@ -28,6 +28,7 @@ const INFO: api.ApiInfoResponse = {
     story_bible: "available",
     plot_architecture: "available",
     chapter_production: "available",
+    editorial_review: "available",
     manuscript_export: "under_development",
   },
 };
@@ -191,6 +192,25 @@ function chapterRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
   });
 }
 
+function editorialRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
+  return developmentRun({
+    workflow_type: "editorial_review",
+    current_step: "approval",
+    waiting_for: null,
+    chapter_id: "chapter-1",
+    chapter_number: 1,
+    steps: [
+      workflowStep("context", "Story context", "done", "Story context for chapter 1."),
+      workflowStep("audit_plot", "Plot audit", "done", "1. Medium \u2014 Pacing: The entry arrives late.\n"
+        + "Verdict: Needs work"),
+      workflowStep("repair2", "Second repair", "skipped"),
+      workflowStep("proofreading", "Proofreading", "done", "Mara finds the diary wet on the desk."),
+      workflowStep("approval", "Your approval", "pending"),
+    ],
+    ...overrides,
+  });
+}
+
 const APPROVED_CHAPTER: api.ChapterRecord = {
   chapter_id: "chapter-1",
   chapter_number: 1,
@@ -282,6 +302,7 @@ const MODEL_SETTINGS: api.ModelSettings = {
   roles: [
     { role_id: "chat", label: "Chat", phase: 4, available: true },
     { role_id: "writing", label: "Chapter writing", phase: 9, available: true },
+    { role_id: "proofreading", label: "Proofreading", phase: 10, available: true },
   ],
   presets: [
     {
@@ -418,6 +439,14 @@ describe("App shell", () => {
     });
     vi.spyOn(api, "startChapterWorkflow").mockResolvedValue(chapterRun());
     vi.spyOn(api, "approveOutline").mockResolvedValue(chapterRun({ current_step: "approval" }));
+    vi.spyOn(api, "fetchEditorialWorkflow").mockResolvedValue({
+      run: null,
+      plot: null,
+      bible: null,
+      chapters: [],
+      audits: [],
+    });
+    vi.spyOn(api, "startEditorialWorkflow").mockResolvedValue(editorialRun());
     vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
     vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
     vi.spyOn(api, "addResearchSource").mockResolvedValue({
@@ -656,7 +685,7 @@ describe("App shell", () => {
         active_provider_id: "p1",
         free_only: true,
         daily_request_limit: null,
-        assignments: { chat: "p1", writing: null },
+        assignments: { chat: "p1", writing: null, proofreading: null },
       }),
     );
     expect(await screen.findByText("Model choices saved.")).toBeInTheDocument();
@@ -1039,6 +1068,61 @@ describe("App shell", () => {
 
     expect(await screen.findByText(/Chapter 1: The lamp room/)).toBeInTheDocument();
     expect(screen.getByText(/Mara climbed to the lamp room/)).toBeInTheDocument();
+  });
+
+  it("starts an editorial review from an approved chapter and approves it", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.spyOn(api, "fetchEditorialWorkflow").mockResolvedValue({
+      run: null,
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [APPROVED_CHAPTER],
+      audits: [],
+    });
+    vi.spyOn(api, "startEditorialWorkflow").mockResolvedValue(
+      editorialRun({ waiting_for: null }),
+    );
+    vi.spyOn(api, "approveConcept").mockResolvedValue(
+      editorialRun({ status: "completed" }),
+    );
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Editorial review" }),
+    );
+    await userEvent.type(await screen.findByLabelText("Chapter number to review"), "1");
+    await userEvent.click(screen.getByRole("button", { name: "Review this chapter" }));
+
+    await waitFor(() => expect(api.startEditorialWorkflow).toHaveBeenCalledWith(1));
+
+    vi.mocked(api.fetchEditorialWorkflow).mockResolvedValue({
+      run: editorialRun(),
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [APPROVED_CHAPTER],
+      audits: [],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Editorial review" }));
+    expect(await screen.findByText(/Approve reviewed chapter/)).toBeInTheDocument();
+    expect(screen.getByText(/Mara finds the diary wet/)).toBeInTheDocument();
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Approve reviewed chapter" }));
+    await waitFor(() => expect(api.approveConcept).toHaveBeenCalledWith("run-1", {}));
+
+    vi.mocked(api.fetchEditorialWorkflow).mockResolvedValue({
+      run: editorialRun({ status: "completed" }),
+      plot: PREVIOUS_PLOT,
+      bible: PREVIOUS_BIBLE,
+      chapters: [APPROVED_CHAPTER],
+      audits: [],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Editorial review" }));
+    expect(await screen.findByText(/Review another chapter/)).toBeInTheDocument();
+    expect(screen.getByText(/Mara finds the diary wet/)).toBeInTheDocument();
   });
 
   it("switches the theme from the toolbar", async () => {

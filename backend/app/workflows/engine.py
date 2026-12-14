@@ -29,6 +29,7 @@ from sqlmodel import select
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
 from app.database.models import (
+    AuditReport,
     Chapter,
     ChapterDraft,
     ChapterOutline,
@@ -60,12 +61,14 @@ WORKFLOW_TYPE = "creative_development"
 BIBLE_WORKFLOW_TYPE = "research_and_story_bible"
 PLOT_WORKFLOW_TYPE = "plot_architecture"
 CHAPTER_WORKFLOW_TYPE = "chapter_production"
+EDITORIAL_WORKFLOW_TYPE = "editorial_review"
 
 STATUS_RUNNING = "running"
 STATUS_WAITING = "waiting_author"
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
 STATUS_CANCELLED = "cancelled"
+STEP_SKIPPED = "skipped"
 
 #: (step key, title, model role; no role means a human step)
 STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
@@ -97,6 +100,22 @@ CHAPTER_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 #: (step key, title, model role; no role means a human step)
+EDITORIAL_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
+    ("context", "Story context", "continuity"),
+    ("audit_plot", "Plot audit", "plot"),
+    ("audit_continuity", "Continuity audit", "continuity"),
+    ("audit_mystery", "Mystery audit", "plot"),
+    ("audit_character", "Character audit", "character"),
+    ("audit_style", "Style audit", "style"),
+    ("repair", "Repair", "writing"),
+    ("recheck", "Recheck", "continuity"),
+    ("repair2", "Second repair", "writing"),
+    ("recheck2", "Second recheck", "continuity"),
+    ("proofreading", "Proofreading", "proofreading"),
+    ("approval", "Your approval", None),
+)
+
+#: (step key, title, model role; no role means a human step)
 BIBLE_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("scenario", "Research plan", "research"),
     ("dossier", "Research dossier", "research"),
@@ -118,6 +137,9 @@ STEP_ROLES_BY_WORKFLOW: dict[str, dict[str, str]] = {
     },
     CHAPTER_WORKFLOW_TYPE: {
         key: role for key, _, role in CHAPTER_STEP_DEFINITIONS if role
+    },
+    EDITORIAL_WORKFLOW_TYPE: {
+        key: role for key, _, role in EDITORIAL_STEP_DEFINITIONS if role
     },
 }
 
@@ -214,7 +236,9 @@ def _steps(root: Path, run_id: str) -> list[WorkflowStep]:
 
 
 def _next_open_step(steps: list[WorkflowStep]) -> WorkflowStep | None:
-    return next((step for step in steps if step.status != "done"), None)
+    return next(
+        (step for step in steps if step.status not in ("done", STEP_SKIPPED)), None
+    )
 
 
 def _text(steps: list[WorkflowStep], step_key: str) -> str:
@@ -527,11 +551,19 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         concept = _latest_concept_row(root)
         if concept:
             data["concept"] = concept.summary
-    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+    if run.workflow_type in (CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE):
         data["chapter_context"] = _text(steps, "context")
         text = _text(steps, "chapter_outline")
         if text:
             data["chapter_outline"] = text
+    if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
+        data["chapter_text"] = str(data.get("chapter_text") or "")
+        for key in (
+            "audit_plot", "audit_continuity", "audit_mystery",
+            "audit_character", "audit_style", "repair", "repair2",
+            "recheck", "recheck2",
+        ):
+            data[key] = _text(steps, key)
     return data
 
 
@@ -764,6 +796,29 @@ async def _ask_step(
     return text
 
 
+def _recheck_is_ready(text: str) -> bool:
+    """True when a recheck says Ready and does not say Needs work."""
+    lowered = text.lower()
+    return "ready" in lowered and "needs work" not in lowered
+
+
+def _skip_editorial_second_repair(root: Path, run_id: str) -> None:
+    """Skip a second repair when the finished recheck says Ready."""
+    steps = _steps(root, run_id)
+    recheck = next((s for s in steps if s.step_key == "recheck"), None)
+    if recheck is None or recheck.status != "done":
+        return
+    if not _recheck_is_ready(recheck.output or ""):
+        return
+    for key in ("repair2", "recheck2"):
+        step = next((s for s in steps if s.step_key == key), None)
+        if step is not None and step.status == "pending":
+            _set_step(
+                root, step.step_id, status=STEP_SKIPPED,
+                output=None, finished_at=_now(),
+            )
+
+
 async def _run_model_step(
     root: Path, data_dir: Path, run: WorkflowRun, step: WorkflowStep
 ) -> bool:
@@ -815,7 +870,9 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
                 _pause(root, run_id)
                 return
 
-            if step.step_key == "context":
+            if step.step_key == "context" and run.workflow_type in (
+                CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE,
+            ):
                 _set_step(
                     root,
                     step.step_id,
@@ -850,6 +907,8 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
 
             if not await _run_model_step(root, data_dir, run, step):
                 return
+            if run.workflow_type == EDITORIAL_WORKFLOW_TYPE and step.step_key == "recheck":
+                _skip_editorial_second_repair(root, run_id)
 
             if step.step_key in _PAUSE_AFTER.get(run.workflow_type, {}):
                 _pause(root, run_id)
@@ -1809,18 +1868,22 @@ def approve_outline(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
 
 
 def _write_chapter_files(
-    root: Path, number: int, *, outline: str, draft: str, version: int,
+    root: Path, number: int, *, draft: str, version: int,
+    outline: str = "", audits: str = "",
 ) -> None:
     base = root / "Chapters" / f"Chapter_{number:03d}"
     base.mkdir(parents=True, exist_ok=True)
 
     write = _write_markdown
-    write(base / "outline.md", f"# Chapter {number} outline\n\n{outline}")
+    if outline:
+        write(base / "outline.md", f"# Chapter {number} outline\n\n{outline}")
     write(
         base / f"draft_{version:03d}.md",
         f"# Chapter {number} draft {version}\n\n{draft}",
     )
     write(base / "approved.md", f"# Chapter {number}\n\n{draft}")
+    if audits:
+        write(base / "audits.md", f"# Chapter {number} editorial review\n\n{audits}")
 
 
 def _outline_title(outline: str) -> str:
@@ -1910,12 +1973,275 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
     return run_dict(root, _require_run(root, run_id))
 
 
+_SEVERITIES = ("critical", "high", "medium", "low", "advisory")
+
+_AUDIT_STEPS = (
+    ("audit_plot", "plot"),
+    ("audit_continuity", "continuity"),
+    ("audit_mystery", "mystery"),
+    ("audit_character", "character"),
+    ("audit_style", "style"),
+)
+
+
+def _parse_audit_findings(text: str) -> list[dict[str, str]]:
+    """Parse numbered audit lines into structured findings."""
+    findings: list[dict[str, str]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or not line[0].isdigit():
+            continue
+        head, sep, rest = line.partition(".")
+        if not sep or not head.strip().isdigit():
+            continue
+        rest = rest.strip()
+        severity = "medium"
+        category = ""
+        description = rest
+        for known in _SEVERITIES:
+            if rest.lower().startswith(known):
+                severity = known
+                tail = rest[len(known):].strip(" —-:")
+                category, _, description = tail.partition(":")
+                category = category.strip() or "General"
+                description = description.strip() or tail
+                break
+        if description:
+            findings.append({
+                "issue_id": f"{len(findings) + 1:03d}",
+                "severity": severity,
+                "category": category[:50] or "General",
+                "description": description[:1000],
+            })
+    return findings
+
+
+def _editorial_chapter(root: Path, run: WorkflowRun) -> Chapter | None:
+    data = _load_json(run.input_data)
+    with session_scope(root) as session:
+        chapter = session.get(Chapter, str(data.get("chapter_id") or ""))
+        if chapter is not None and chapter.project_id != run.project_id:
+            chapter = None
+        if chapter is None:
+            number = int(data.get("chapter_number") or 0)
+            chapter = session.scalars(
+                select(Chapter)
+                .where(Chapter.project_id == run.project_id)
+                .where(Chapter.chapter_number == number)
+            ).first()
+        if chapter is not None:
+            session.expunge(chapter)
+        return chapter
+
+
+def _audit_summary(row: AuditReport) -> dict[str, Any]:
+    return {
+        "report_id": row.report_id,
+        "audit_type": row.audit_type,
+        "severity": row.severity,
+        "issue_id": row.issue_id,
+        "category": row.category,
+        "description": row.description,
+        "evidence": row.evidence,
+        "conflicting_fact": row.conflicting_fact,
+        "suggested_correction": row.suggested_correction,
+        "confidence": row.confidence,
+        "status": row.status,
+        "created_at": row.created_at,
+    }
+
+
+def editorial_audits(root: Path) -> list[dict[str, Any]]:
+    """Structured audit findings for the novel, oldest first."""
+    with session_scope(root) as session:
+        rows = session.scalars(
+            select(AuditReport)
+            .where(AuditReport.project_id == _project_id(root))
+            .order_by(AuditReport.created_at, AuditReport.issue_id)
+        ).all()
+        for row in rows:
+            session.expunge(row)
+        return [_audit_summary(row) for row in rows]
+
+
+def start_editorial(
+    root: Path, data_dir: Path, *, chapter_number: int
+) -> dict[str, Any]:
+    """Create an editorial review run for one approved chapter."""
+    with session_scope(root) as session:
+        chapter = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.chapter_number == chapter_number)
+        ).first()
+        if chapter is None or not chapter.is_approved:
+            raise WorkflowStateError(
+                f"Chapter {chapter_number} is not approved yet. "
+                "Approve it in Chapter production first."
+            )
+        chapter_id = chapter.chapter_id
+        chapter_text = chapter.approved_content or chapter.draft_content or ""
+    if not chapter_text.strip():
+        raise WorkflowStateError(
+            f"Chapter {chapter_number} has no text to review."
+        )
+    for role in ("continuity", "plot", "character", "style", "writing", "proofreading"):
+        chosen = selection.select_for_role(data_dir, role)
+        if chosen.profile is None:
+            raise WorkflowModelError(chosen.reason)
+    current = latest_typed(root, EDITORIAL_WORKFLOW_TYPE)
+    if current and current["status"] in (STATUS_RUNNING, STATUS_WAITING):
+        raise WorkflowStateError(
+            "An editorial review is already open. Finish it, resume it, "
+            "or cancel it first."
+        )
+    with session_scope(root) as session:
+        chapter_row = session.get(Chapter, chapter_id)
+        if chapter_row is not None:
+            chapter_row.status = "reviewing"
+            session.add(chapter_row)
+        run = WorkflowRun(
+            project_id=_project_id(root),
+            workflow_type=EDITORIAL_WORKFLOW_TYPE,
+            status=STATUS_RUNNING,
+            current_step="context",
+            input_data=_json({
+                "chapter_id": chapter_id,
+                "chapter_number": chapter_number,
+                "chapter_text": chapter_text,
+                "revisions": [],
+            }),
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.run_id
+        for key, title, _role in EDITORIAL_STEP_DEFINITIONS:
+            session.add(WorkflowStep(run_id=run_id, step_key=key, title=title))
+    _launch(root, data_dir, run_id)
+    return run_dict(root, _require_run(root, run_id))
+
+
+def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
+    run = _require_run(root, run_id)
+    _require_waiting(root, run, "approval")
+    steps = _steps(root, run_id)
+    final_text = (
+        _text(steps, "proofreading") or _text(steps, "repair2")
+        or _text(steps, "repair")
+    )
+    if not final_text:
+        raise WorkflowStateError("There is no reviewed chapter text to approve.")
+    data = _load_json(run.input_data)
+    number = int(data.get("chapter_number") or 0)
+    approval = next((s for s in steps if s.step_key == "approval"), None)
+
+    audit_texts = {key: _text(steps, key) for key, _t in _AUDIT_STEPS}
+    findings: list[tuple[str, dict[str, str]]] = []
+    for key, audit_type in _AUDIT_STEPS:
+        for item in _parse_audit_findings(audit_texts[key]):
+            findings.append((audit_type, item))
+    titles = {key: title for key, title, _role in EDITORIAL_STEP_DEFINITIONS}
+    audits_block = "\n\n".join(
+        f"## {titles[key]}\n{text}"
+        for key, _audit_type in _AUDIT_STEPS
+        if (text := audit_texts[key])
+    )
+    recheck_text = _text(steps, "recheck2") or _text(steps, "recheck")
+    proof_text = _text(steps, "proofreading")
+    if recheck_text:
+        audits_block += f"\n\n## Recheck\n{recheck_text}"
+    if proof_text:
+        audits_block += f"\n\n## Proofreading notes\n{proof_text}"
+
+    word_count = len(final_text.split())
+    with session_scope(root) as session:
+        chapter = _editorial_chapter(root, run)
+        if chapter is None:
+            raise WorkflowStateError("This chapter is not in the novel.")
+        chapter = session.get(Chapter, chapter.chapter_id)
+        if chapter is None:
+            raise WorkflowStateError("This chapter is not in the novel.")
+        for old in session.scalars(
+            select(AuditReport).where(AuditReport.chapter_id == chapter.chapter_id)
+        ).all():
+            if old.status == "open":
+                old.status = "dismissed"
+                session.add(old)
+        for audit_type, item in findings:
+            session.add(AuditReport(
+                project_id=run.project_id,
+                chapter_id=chapter.chapter_id,
+                audit_type=audit_type,
+                severity=item["severity"],
+                issue_id=item["issue_id"],
+                category=item["category"],
+                description=item["description"],
+                status="open",
+            ))
+        old_drafts = session.scalars(
+            select(ChapterDraft)
+            .where(ChapterDraft.chapter_id == chapter.chapter_id)
+            .order_by(ChapterDraft.version.desc())
+        ).all()
+        for old in old_drafts:
+            old.is_approved = False
+            session.add(old)
+        version = int(old_drafts[0].version) + 1 if old_drafts else 1
+        session.add(ChapterDraft(
+            chapter_id=chapter.chapter_id,
+            version=version,
+            content=final_text,
+            word_count=word_count,
+            generated_by="editorial_review",
+            audit_reports=_json({
+                "audits": audits_block,
+                "findings": len(findings),
+            }),
+            is_approved=True,
+        ))
+        chapter.draft_content = final_text
+        chapter.approved_content = final_text
+        chapter.word_count = word_count
+        chapter.status = "approved"
+        chapter.is_approved = True
+        chapter.current_draft_version = version
+        chapter.approved_at = _now()
+        chapter.updated_at = _now()
+        session.add(chapter)
+        chapter_id = chapter.chapter_id
+
+        stored = session.get(WorkflowRun, run_id)
+        if stored is not None:
+            stored.status = STATUS_COMPLETED
+            stored.current_step = "approval"
+            stored.output_data = _json({
+                "chapter_id": chapter_id,
+                "chapter_number": number,
+            })
+            stored.completed_at = _now()
+            stored.error = None
+            session.add(stored)
+        if approval is not None:
+            row = session.get(WorkflowStep, approval.step_id)
+            if row is not None:
+                row.status = "done"
+                row.finished_at = _now()
+                session.add(row)
+
+    _write_chapter_files(
+        root, number, draft=final_text, version=version, audits=audits_block,
+    )
+    return run_dict(root, _require_run(root, run_id))
+
+
 def approve(
     root: Path, run_id: str, *, title: str | None, logline: str | None
 ) -> dict[str, Any]:
     """Author approval. Bible runs write a Story Bible; creative runs write a concept."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
+        return _approve_editorial(root, run_id)
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         return _approve_chapter(root, run_id)
     if run.workflow_type == PLOT_WORKFLOW_TYPE:
@@ -1966,6 +2292,10 @@ def revise(root: Path, data_dir: Path, run_id: str, *, note: str) -> dict[str, A
     """The author asks for changes; the work after the first pause runs again."""
 
     run = _require_run(root, run_id)
+    if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
+        return _revise_at_approval(
+            root, data_dir, run_id, note=note, keep_steps={"context"},
+        )
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         if run.current_step == "outline_approval":
             return _revise_at_approval(
@@ -2031,6 +2361,8 @@ __all__ = [
     "BIBLE_WORKFLOW_TYPE",
     "CHAPTER_STEP_DEFINITIONS",
     "CHAPTER_WORKFLOW_TYPE",
+    "EDITORIAL_STEP_DEFINITIONS",
+    "EDITORIAL_WORKFLOW_TYPE",
     "PLOT_STEP_DEFINITIONS",
     "PLOT_WORKFLOW_TYPE",
     "STEP_DEFINITIONS",
@@ -2050,6 +2382,7 @@ __all__ = [
     "choose",
     "concept_dict",
     "continue_bible",
+    "editorial_audits",
     "get_research",
     "get_run",
     "is_active",
@@ -2066,5 +2399,6 @@ __all__ = [
     "start",
     "start_bible",
     "start_chapter",
+    "start_editorial",
     "start_plot",
 ]

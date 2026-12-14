@@ -19,12 +19,14 @@ from app.api.schemas import (
     ChooseDirectionRequest,
     ContinueBibleRequest,
     CreativeWorkflowOverview,
+    EditorialWorkflowOverview,
     PlotWorkflowOverview,
     ResearchNoteSummary,
     ResearchOverview,
     ResearchSourceSummary,
     ReviseConceptRequest,
     StartChapterRequest,
+    StartEditorialRequest,
     StartWorkflowRequest,
     WorkflowRunSummary,
 )
@@ -142,6 +144,44 @@ async def approve_outline_run(
 
     return WorkflowRunSummary(
         **engine.approve_outline(project.layout.root, settings.data_dir, run_id)
+    )
+
+
+@router.get(
+    "/editorial", response_model=EditorialWorkflowOverview, summary="Read the editorial run"
+)
+def editorial_overview(project: OpenProjectDep) -> EditorialWorkflowOverview:
+    """Return the latest editorial run, bible, plan, chapters and audits."""
+
+    root = project.layout.root
+    bible = engine.latest_bible(root)
+    plan = engine.latest_plan(root)
+    return EditorialWorkflowOverview(
+        run=engine.latest_typed(root, engine.EDITORIAL_WORKFLOW_TYPE),
+        plot=engine.plot_dict(plan) if plan else None,
+        bible=engine.bible_dict(bible) if bible else None,
+        chapters=engine.approved_chapters(root),
+        audits=engine.editorial_audits(root),
+    )
+
+
+@router.post(
+    "/editorial/start",
+    response_model=WorkflowRunSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start editorial review",
+)
+async def start_editorial_run(
+    project: OpenProjectDep, settings: SettingsDep, payload: StartEditorialRequest
+) -> WorkflowRunSummary:
+    """Create an editorial run for one approved chapter."""
+
+    return WorkflowRunSummary(
+        **engine.start_editorial(
+            project.layout.root,
+            settings.data_dir,
+            chapter_number=payload.chapter_number,
+        )
     )
 
 

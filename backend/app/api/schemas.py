@@ -535,6 +535,39 @@ class StartChapterRequest(BaseModel):
     word_count_target: int | None = Field(default=None, ge=100, le=50000)
 
 
+class AuditReportSummary(BaseModel):
+    """One structured audit finding stored for a chapter."""
+
+    report_id: str
+    audit_type: str
+    severity: str
+    issue_id: str
+    category: str
+    description: str
+    evidence: str | None = None
+    conflicting_fact: str | None = None
+    suggested_correction: str | None = None
+    confidence: float = 1.0
+    status: str
+    created_at: datetime | None = None
+
+
+class EditorialWorkflowOverview(BaseModel):
+    """Response of ``GET /api/workflows/editorial``."""
+
+    run: WorkflowRunSummary | None = None
+    plot: PlotPlanSummary | None = None
+    bible: StoryBibleSummary | None = None
+    chapters: list[ChapterSummary] = Field(default_factory=list)
+    audits: list[AuditReportSummary] = Field(default_factory=list)
+
+
+class StartEditorialRequest(BaseModel):
+    """Body of ``POST /api/workflows/editorial/start``."""
+
+    chapter_number: int = Field(ge=1, le=10000)
+
+
 class StartWorkflowRequest(BaseModel):
     """Body of ``POST /api/workflows/creative/start``."""
 

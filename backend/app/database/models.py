@@ -374,7 +374,7 @@ class WorkflowStep(SQLModel, table=True):
     run_id: str = Field(foreign_key="workflow_runs.run_id", index=True)
     step_key: str = Field(max_length=50)
     title: str = Field(max_length=120)
-    #: pending, running, done, failed
+    #: pending, running, done, failed, skipped
     status: str = Field(default="pending", max_length=20)
     output: str | None = Field(default=None)  # Markdown result
     error: str | None = Field(default=None)

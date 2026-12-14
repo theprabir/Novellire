@@ -2,7 +2,7 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 9 of 13 complete — Chapter production. Current version `0.9.0`.**
+> **Status: Phase 10 of 13 complete — Editorial system. Current version `0.10.0`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
 > **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
@@ -54,7 +54,7 @@ Novellire is designed around three ideas:
 | Plot architecture | ✅ Phase 8 |
 | Chapter planning and production | ✅ Phase 9 |
 | Chapter production | ✅ Phase 9 |
-| Editorial system (audits, repair, proofreading) | ⏳ Phase 10 |
+| Editorial system (audits, repair, proofreading) | ✅ Phase 10 |
 | Narrative memory | ⏳ Phase 11 |
 | Manuscript export (DOCX) | ⏳ Phase 12 |
 | Windows installer and distribution | ⏳ Phase 13 |

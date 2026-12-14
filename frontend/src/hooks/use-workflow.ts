@@ -20,6 +20,7 @@ import {
   fetchBibleWorkflow,
   fetchChapterWorkflow,
   fetchCreativeWorkflow,
+  fetchEditorialWorkflow,
   fetchPlotWorkflow,
   fetchResearch,
   retryWorkflowRun,
@@ -27,10 +28,12 @@ import {
   startBibleWorkflow,
   startChapterWorkflow,
   startCreativeWorkflow,
+  startEditorialWorkflow,
   startPlotWorkflow,
   type BibleOverview,
   type ChapterOverview,
   type CreativeOverview,
+  type EditorialOverview,
   type PlotOverview,
   type ResearchOverview,
   type StartWorkflowInput,
@@ -237,6 +240,25 @@ export function usePlotWorkflow(projectId: string | null): PlotWorkflow {
     ...state,
     overview: state.data,
     start: () => state.act(() => startPlotWorkflow()),
+    approve: () => state.act(() => approveConcept(runId, {})),
+  };
+}
+
+export interface EditorialWorkflow extends Omit<RunState<EditorialOverview>, "data"> {
+  overview: EditorialOverview | null;
+  start: (chapterNumber: number) => Promise<boolean>;
+  approve: () => Promise<boolean>;
+}
+
+/** Editorial review run, from an approved chapter. */
+export function useEditorialWorkflow(projectId: string | null): EditorialWorkflow {
+  const state = useRun(projectId, fetchEditorialWorkflow, (data) => data?.run ?? null);
+  const runId = state.run?.run_id ?? "";
+
+  return {
+    ...state,
+    overview: state.data,
+    start: (chapterNumber) => state.act(() => startEditorialWorkflow(chapterNumber)),
     approve: () => state.act(() => approveConcept(runId, {})),
   };
 }

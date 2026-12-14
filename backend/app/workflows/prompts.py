@@ -484,6 +484,149 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def _editorial_parts(data: dict[str, Any]) -> list[str]:
+    parts = [_chapter_context_block(data)]
+    text = str(data.get("chapter_text") or "")
+    if text:
+        parts.append(f"The chapter text under review:\n{text}")
+    return parts
+
+
+def _audit_messages(data: dict[str, Any], task: str) -> list[dict[str, str]]:
+    parts = _editorial_parts(data)
+    parts.append(task)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+_RULE = (
+    "Write one numbered finding per problem. Each finding has exactly this "
+    "form on one line: 'N. Severity (Critical, High, Medium, Low or Advisory) "
+    "— Category: one sentence of evidence from the chapter text.' Then one "
+    "line 'Verdict: Ready' or 'Verdict: Needs work'. Then a short 'What "
+    "already works' list. If you find no problem, write 'No problems found.' "
+    "Style preferences are Advisory at most, never Critical. Do not rewrite "
+    "the chapter."
+)
+
+
+def audit_plot_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    return _audit_messages(
+        data,
+        "Task: audit this chapter against the approved master plot and the "
+        "chapter outline as an independent reviewer. Do not use the writer's "
+        f"reasoning. Check plot function, conflict, stakes and pacing. {_RULE}",
+    )
+
+
+def audit_continuity_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    return _audit_messages(
+        data,
+        "Task: audit this chapter for continuity as an independent reviewer. "
+        "Do not use the writer's reasoning. Check facts, names, dates, places, "
+        f"objects and what each character can know, against the context. {_RULE}",
+    )
+
+
+def audit_mystery_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    return _audit_messages(
+        data,
+        "Task: audit this chapter for mystery fairness as an independent "
+        "reviewer. Check that clues are planted fairly, that no character "
+        f"knows what they have not learned, and that no clue contradicts the plan. {_RULE}",
+    )
+
+
+def audit_character_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    return _audit_messages(
+        data,
+        "Task: audit this chapter for character as an independent reviewer. "
+        "Check motivation, voice, growth and relationships against the Story "
+        f"Bible and the chapter outline. {_RULE}",
+    )
+
+
+def audit_style_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    return _audit_messages(
+        data,
+        "Task: audit this chapter for style as an independent reviewer. Check "
+        "point of view, tense, tone and readability. Style preferences are "
+        f"Advisory only, never continuity violations. {_RULE}",
+    )
+
+
+def _repair_parts(data: dict[str, Any]) -> list[str]:
+    parts = _editorial_parts(data)
+    for key, label in (
+        ("audit_plot", "Plot audit"),
+        ("audit_continuity", "Continuity audit"),
+        ("audit_mystery", "Mystery audit"),
+        ("audit_character", "Character audit"),
+        ("audit_style", "Style audit"),
+    ):
+        text = str(data.get(key) or "")
+        if text:
+            parts.append(f"{label}:\n{text}")
+    return parts
+
+
+def repair_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _repair_parts(data)
+    parts.append(
+        "Task: repair this chapter. Fix only the problems the audits name. "
+        "Keep every unaffected line word for word. Do not add new scenes, "
+        "characters or plot points. Do not change the meaning of correct "
+        "passages. Write the complete repaired chapter text only: no labels, "
+        "no notes, no summary of the changes."
+    )
+    note = _revision_note(data, "the repaired chapter")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def recheck_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _repair_parts(data)
+    repaired = str(data.get("repair2") or data.get("repair") or "")
+    if repaired:
+        parts.append(f"The repaired chapter to recheck:\n{repaired}")
+    parts.append(
+        "Task: recheck this repaired chapter against the audits above as an "
+        "independent reviewer. For each numbered finding, write one line: "
+        "'N. Fixed' or 'N. Still open: one short reason'. Do not rewrite the "
+        "chapter. End with a verdict of 'Ready' or 'Needs work'."
+    )
+    recheck = str(data.get("recheck") or "")
+    if recheck:
+        parts.append(f"Previous recheck:\n{recheck}")
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def proofreading_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _editorial_parts(data)
+    repaired = str(data.get("repair2") or data.get("repair") or data.get("chapter_text") or "")
+    if repaired:
+        parts.append(f"The repaired chapter to proofread:\n{repaired}")
+    parts.append(
+        "Task: proofread this chapter. Fix only spelling, grammar and "
+        "punctuation. Do not rewrite prose, do not change meaning, do not "
+        "add or remove sentences. Write the complete proofread chapter text "
+        "only."
+    )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def critique_messages(concept: str) -> list[dict[str, str]]:
     user = (
         f"Story concept to review:\n{concept}\n\n"
@@ -566,11 +709,32 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return chapter_outline_messages(data)
     if step_key == "chapter_draft":
         return chapter_draft_messages(data)
+    if step_key == "audit_plot":
+        return audit_plot_messages(data)
+    if step_key == "audit_continuity":
+        return audit_continuity_messages(data)
+    if step_key == "audit_mystery":
+        return audit_mystery_messages(data)
+    if step_key == "audit_character":
+        return audit_character_messages(data)
+    if step_key == "audit_style":
+        return audit_style_messages(data)
+    if step_key in ("repair", "repair2"):
+        return repair_messages(data)
+    if step_key in ("recheck", "recheck2"):
+        return recheck_messages(data)
+    if step_key == "proofreading":
+        return proofreading_messages(data)
     raise KeyError(step_key)
 
 
 __all__ = [
     "arcs_messages",
+    "audit_character_messages",
+    "audit_continuity_messages",
+    "audit_mystery_messages",
+    "audit_plot_messages",
+    "audit_style_messages",
     "bible_section_messages",
     "brainstorm_messages",
     "chapter_draft_messages",
@@ -586,6 +750,9 @@ __all__ = [
     "overview_messages",
     "plot_timeline_messages",
     "plot_validation_messages",
+    "proofreading_messages",
+    "recheck_messages",
+    "repair_messages",
     "scenario_messages",
     "validation_messages",
 ]

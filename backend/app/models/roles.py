@@ -48,10 +48,10 @@ ROLES: tuple[AgentRole, ...] = (
     AgentRole("plot", "Plot architecture", 8, True),
     AgentRole("chapter_planning", "Chapter planning", 9, True),
     AgentRole("writing", "Chapter writing", 9, True),
-    AgentRole("continuity", "Continuity review", 10, False),
-    AgentRole("character", "Character review", 10, False),
-    AgentRole("style", "Style editing", 10, False),
-    AgentRole("proofreading", "Proofreading", 10, False),
+    AgentRole("continuity", "Continuity review", 10, True),
+    AgentRole("character", "Character review", 10, True),
+    AgentRole("style", "Style editing", 10, True),
+    AgentRole("proofreading", "Proofreading", 10, True),
 )
 
 _BY_ID = {role.role_id: role for role in ROLES}

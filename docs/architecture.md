@@ -142,7 +142,7 @@ frontend/src/
 | 7 | Research and Story Bible | ✅ Completed |
 | 8 | Plot architecture | ✅ Completed |
 | 9 | Chapter production | ✅ Completed |
-| 10 | Editorial system | Planned |
+| 10 | Editorial system | ✅ Completed |
 | 11 | Narrative memory | Planned |
 | 12 | Publishing (DOCX) | Planned |
 | 13 | Installer and distribution | Planned |

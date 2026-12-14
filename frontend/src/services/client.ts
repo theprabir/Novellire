@@ -889,6 +889,40 @@ export function startChapterWorkflow(
   });
 }
 
+export interface AuditReportRecord {
+  report_id: string;
+  audit_type: string;
+  severity: string;
+  issue_id: string;
+  category: string;
+  description: string;
+  evidence: string | null;
+  conflicting_fact: string | null;
+  suggested_correction: string | null;
+  confidence: number;
+  status: string;
+  created_at: string | null;
+}
+
+export interface EditorialOverview {
+  run: WorkflowRun | null;
+  plot: PlotPlan | null;
+  bible: StoryBible | null;
+  chapters: ChapterRecord[];
+  audits: AuditReportRecord[];
+}
+
+export function fetchEditorialWorkflow(): Promise<EditorialOverview> {
+  return request<EditorialOverview>("/workflows/editorial");
+}
+
+export function startEditorialWorkflow(chapterNumber: number): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/editorial/start", {
+    method: "POST",
+    body: { chapter_number: chapterNumber },
+  });
+}
+
 export function approveOutline(runId: string): Promise<WorkflowRun> {
   return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/approve-outline`, {
     method: "POST",

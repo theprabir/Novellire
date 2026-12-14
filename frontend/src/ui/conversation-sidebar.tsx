@@ -15,6 +15,7 @@ export type View =
   | "bible"
   | "plot"
   | "chapter"
+  | "editorial"
   | "project"
   | "settings";
 
@@ -179,6 +180,14 @@ export function ConversationSidebar({
           onClick={() => onView("chapter")}
         >
           Chapter production
+        </button>
+        <button
+          type="button"
+          className="sidebar__nav-item"
+          aria-current={view === "editorial" ? "page" : undefined}
+          onClick={() => onView("editorial")}
+        >
+          Editorial review
         </button>
         <button
           type="button"

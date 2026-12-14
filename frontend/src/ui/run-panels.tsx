@@ -18,6 +18,7 @@ const STEP_MARK: Record<string, string> = {
   running: "●",
   failed: "!",
   stopped: "■",
+  skipped: "○",
   pending: "○",
 };
 
@@ -26,6 +27,7 @@ const STEP_STATE: Record<string, string> = {
   running: "Running",
   failed: "Failed",
   stopped: "Stopped",
+  skipped: "Skipped",
 };
 
 interface RunPanelProps {

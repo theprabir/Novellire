@@ -27,6 +27,26 @@ Rules:
 
 ---
 
+## [0.10.0] — Phase 10: Editorial system
+
+Novellire can now review an approved chapter before it is final. One guided editorial run checks one
+approved chapter with five independent audits (plot, continuity, mystery, character and style), repairs
+only the problems the audits name, rechecks the repair (at most two repair cycles, then it stops for
+the author), proofreads, and pauses for the author approval. Only that approval saves the reviewed
+text as canon, stores the structured audit findings, and writes `Chapters/Chapter_NNN/audits.md`.
+Phase 10 is complete.
+
+### Added — Backend (`backend/`)
+
+- Workflow engine: the `editorial_review` workflow with twelve steps — built-in story context, the five
+  audits, repair, recheck, a second repair and recheck, proofreading and the approval pause. Audit,
+  repair and proofreading prompts are independent of the writer's reasoning: audits name problems with
+  evidence and never rewrite, repair fixes only identified problems and keeps unaffected text, and
+  proofreading fixes only spelling, grammar and punctuation.
+- Roles: `continuity`, `character`, `style` and `proofreading` are now available model roles.
+- API: `GET /api/workflows/editorial` and `POST /api/workflows/editorial/start`; approval stores
+  structured `AuditReport` findings and writes the audit file next to the chapter.
+
 ## [0.9.0] — Phase 9: Chapter production
 
 Novellire can now generate a complete chapter from an approved plot plan. One guided workflow writes
