@@ -29,6 +29,7 @@ const INFO: api.ApiInfoResponse = {
     plot_architecture: "available",
     chapter_production: "available",
     editorial_review: "available",
+    narrative_memory: "available",
     manuscript_export: "under_development",
   },
 };
@@ -186,6 +187,7 @@ function chapterRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowRun {
       workflowStep("chapter_outline", "Detailed outline", "done", "Title: The lamp room\n\n## Scene 1\nOpen in the lamp room."),
       workflowStep("outline_approval", "Your outline approval", "pending"),
       workflowStep("chapter_draft", "Chapter draft", "pending"),
+      workflowStep("memory_update", "Story memory update", "pending"),
       workflowStep("approval", "Your approval", "pending"),
     ],
     ...overrides,
@@ -447,6 +449,18 @@ describe("App shell", () => {
       audits: [],
     });
     vi.spyOn(api, "startEditorialWorkflow").mockResolvedValue(editorialRun());
+    vi.spyOn(api, "fetchMemoryOverview").mockResolvedValue({
+      chapters: [],
+      summaries: [],
+      facts: [],
+      knowledge: [],
+      events: [],
+      threads: [],
+      clues: [],
+      updates: [],
+      rejected_chapters: [],
+      rejected_counts: { cancelled_runs: 0, dismissed_audits: 0 },
+    });
     vi.spyOn(api, "startBibleWorkflow").mockResolvedValue(developmentRun());
     vi.spyOn(api, "continueBible").mockResolvedValue(developmentRun());
     vi.spyOn(api, "addResearchSource").mockResolvedValue({
@@ -1123,6 +1137,105 @@ describe("App shell", () => {
     await userEvent.click(screen.getByRole("button", { name: "Editorial review" }));
     expect(await screen.findByText(/Review another chapter/)).toBeInTheDocument();
     expect(screen.getByText(/Mara finds the diary wet/)).toBeInTheDocument();
+  });
+
+  it("shows the stored story memory and checks a change", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.spyOn(api, "fetchMemoryOverview").mockResolvedValue({
+      chapters: [APPROVED_CHAPTER],
+      summaries: [
+        {
+          chapter_number: 1,
+          summary: "Mara finds the diary and learns someone entered.",
+          updated_at: "2026-01-01T12:00:00Z",
+        },
+      ],
+      facts: [
+        {
+          fact_id: "fact-1",
+          category: "event",
+          subject: "Mara Ellison",
+          predicate: "found",
+          object: "the diary",
+          source_chapter: 1,
+        },
+      ],
+      knowledge: [
+        {
+          knowledge_id: "knowledge-1",
+          character: "Mara Ellison",
+          fact: "The diary describes murders.",
+          knowledge_type: "knows",
+          learned_chapter: 1,
+        },
+      ],
+      events: [
+        {
+          event_id: "event-1",
+          title: "The diary is found",
+          story_date: "Year 1, spring",
+          location: "Lamp room",
+          characters: ["Mara Ellison"],
+          description: "Mara finds the diary in the lamp room.",
+          source_chapter: 1,
+        },
+      ],
+      threads: [
+        {
+          thread_id: "thread-1",
+          title: "Who wrote the diary",
+          detail: "The author is unknown.",
+          status: "open",
+          opened_chapter: 1,
+          resolved_chapter: null,
+        },
+      ],
+      clues: [
+        {
+          clue_id: "clue-1",
+          description: "The floor is wet before any fog.",
+          introduced_chapter: 1,
+          resolved_chapter: null,
+          resolution_status: "active",
+          is_red_herring: false,
+        },
+      ],
+      updates: [
+        {
+          chapter_number: 1,
+          counts: { facts: 1, knowledge: 1, events: 1, threads: 1, clues: 1 },
+          created_at: "2026-01-01T12:00:00Z",
+        },
+      ],
+      rejected_chapters: [],
+      rejected_counts: { cancelled_runs: 2, dismissed_audits: 1 },
+    });
+    vi.spyOn(api, "checkMemoryImpact").mockResolvedValue({
+      query: "diary",
+      found: [
+        { kind: "Fact", title: "Mara Ellison found the diary", detail: "Established in chapter 1" },
+        { kind: "Open question", title: "Who wrote the diary", detail: "open" },
+      ],
+      count: 2,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Story memory" }),
+    );
+    expect(
+      await screen.findByText(/Mara finds the diary and learns someone entered/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Mara Ellison found the diary/)).toBeInTheDocument();
+    expect(screen.getByText(/Who knows what/)).toBeInTheDocument();
+    expect(screen.getByText(/Cancelled runs: 2/)).toBeInTheDocument();
+
+    await userEvent.type(await screen.findByLabelText("Fact, name or question"), "diary");
+    await userEvent.click(screen.getByRole("button", { name: "Check impact" }));
+    await waitFor(() => expect(api.checkMemoryImpact).toHaveBeenCalledWith("diary"));
+    expect((await screen.findAllByText(/Who wrote the diary/)).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Open question")).toBeInTheDocument();
   });
 
   it("switches the theme from the toolbar", async () => {

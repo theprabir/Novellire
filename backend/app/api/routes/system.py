@@ -40,6 +40,7 @@ _IMPLEMENTATION_STATUS: dict[str, str] = {
     "plot_architecture": "available",
     "chapter_production": "available",
     "editorial_review": "available",
+    "narrative_memory": "available",
     "manuscript_export": "under_development",
     "backup": "available",
     "import_export": "available",

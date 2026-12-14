@@ -31,6 +31,7 @@ from app.projects.layout import PROJECT_DIR_NAME, ProjectLayout
 from app.projects.locking import read_lock
 from app.projects.manager import ProjectManager, resolve_folder
 from app.projects.marker import PROJECT_FORMAT_VERSION, ProjectMarker
+from sqlmodel import select
 
 
 @pytest.fixture()
@@ -56,6 +57,88 @@ def test_initialise_creates_a_complete_novel_folder(
     assert (folder / PROJECT_DIR_NAME / "project.json").is_file()
     for expected in ("StoryBible", "Plot", "Chapters", "Manuscript", "Research"):
         assert (folder / expected).is_dir(), expected
+
+
+NEW_MEMORY_TABLES = (
+    "chapter_summaries",
+    "story_events",
+    "unresolved_threads",
+    "memory_updates",
+)
+
+
+def _table_names(folder: Path) -> set[str]:
+    import sqlite3
+
+    database = folder / PROJECT_DIR_NAME / "project.db"
+    connection = sqlite3.connect(database)
+    try:
+        rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    finally:
+        connection.close()
+    return {row[0] for row in rows}
+
+
+def test_reopening_a_pre_phase_11_novel_adds_the_memory_tables(
+    tmp_path: Path, manager: ProjectManager
+) -> None:
+    """A novel made before Phase 11 opens cleanly and gains the new tables."""
+
+    import sqlite3
+
+    from app.database.models import Chapter
+    from app.database.session import session_scope
+
+    folder = _novel(tmp_path, "An Older Novel")
+    created = manager.initialise(folder, "An Older Novel")
+    manager.close()
+
+    # Make the folder look like a novel from before Phase 11: the new tables
+    # are gone, and an approved chapter of the old shape is still inside.
+    database = folder / PROJECT_DIR_NAME / "project.db"
+    connection = sqlite3.connect(database)
+    try:
+        for table in NEW_MEMORY_TABLES:
+            connection.execute(f"DROP TABLE IF EXISTS {table}")
+        connection.commit()
+    finally:
+        connection.close()
+    assert not (set(NEW_MEMORY_TABLES) & _table_names(folder))
+
+    with session_scope(folder) as session:
+        session.add(Chapter(
+            project_id=created.marker.project_id,
+            chapter_number=1,
+            title="The first chapter",
+            status="approved",
+            approved_content="Mara climbed to the lamp room.",
+            is_approved=True,
+        ))
+
+    reopened = manager.open(folder)
+
+    assert reopened.marker.project_id == created.marker.project_id
+    tables = _table_names(folder)
+    for table in NEW_MEMORY_TABLES:
+        assert table in tables, table
+    with session_scope(folder) as session:
+        chapter = session.scalars(
+            select(Chapter).where(Chapter.project_id == created.marker.project_id)
+        ).first()
+    assert chapter is not None
+    assert chapter.approved_content == "Mara climbed to the lamp room."
+    manager.close()
+
+    # The memory endpoints answer on the upgraded novel, with empty memory.
+    from app.workflows import engine
+
+    overview = engine.memory_overview(folder)
+    assert overview["summaries"] == []
+    assert overview["facts"] == []
+    impact = engine.story_impact(folder, "lamp room")
+    assert {row["kind"] for row in impact["found"]} == {"Chapter"}
 
 
 def test_initialise_derives_the_name_from_the_folder(

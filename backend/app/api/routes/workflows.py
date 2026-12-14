@@ -20,6 +20,9 @@ from app.api.schemas import (
     ContinueBibleRequest,
     CreativeWorkflowOverview,
     EditorialWorkflowOverview,
+    ImpactRequest,
+    ImpactResponse,
+    MemoryOverview,
     PlotWorkflowOverview,
     ResearchNoteSummary,
     ResearchOverview,
@@ -94,6 +97,24 @@ async def start_plot(
     """Create a run from the approved Story Bible and begin the master plot."""
 
     return WorkflowRunSummary(**engine.start_plot(project.layout.root, settings.data_dir))
+
+
+@router.get("/memory", response_model=MemoryOverview, summary="Read story memory")
+def memory_overview(project: OpenProjectDep) -> MemoryOverview:
+    """Return the stored memory: summaries, facts, knowledge, events and threads."""
+
+    return MemoryOverview(**engine.memory_overview(project.layout.root))
+
+
+@router.post(
+    "/memory/impact", response_model=ImpactResponse, summary="Check a change"
+)
+def memory_impact(
+    project: OpenProjectDep, body: ImpactRequest
+) -> ImpactResponse:
+    """List stored memory that mentions a fact, a name or a question."""
+
+    return ImpactResponse(**engine.story_impact(project.layout.root, body.query))
 
 
 @router.get("/chapter", response_model=ChapterWorkflowOverview, summary="Read the chapter run")

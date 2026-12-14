@@ -378,6 +378,7 @@ class WorkflowRunSummary(BaseModel):
     plot_id: str | None = None
     chapter_id: str | None = None
     chapter_number: int | None = None
+    memory_counts: dict[str, int] | None = None
     waiting_for: str | None = None
     research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
     research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
@@ -560,6 +561,122 @@ class EditorialWorkflowOverview(BaseModel):
     bible: StoryBibleSummary | None = None
     chapters: list[ChapterSummary] = Field(default_factory=list)
     audits: list[AuditReportSummary] = Field(default_factory=list)
+
+
+class ChapterMemorySummary(BaseModel):
+    """The short summary stored for one approved chapter."""
+
+    chapter_number: int
+    summary: str
+    updated_at: datetime | None = None
+
+
+class FactSummary(BaseModel):
+    """One established story fact."""
+
+    fact_id: str
+    category: str
+    subject: str
+    predicate: str
+    object: str
+    source_chapter: int | None = None
+
+
+class KnowledgeSummary(BaseModel):
+    """One character knowledge row."""
+
+    knowledge_id: str
+    character: str
+    fact: str
+    knowledge_type: str
+    learned_chapter: int | None = None
+
+
+class EventSummary(BaseModel):
+    """One story event stored from an approved chapter."""
+
+    event_id: str
+    title: str
+    story_date: str | None = None
+    location: str | None = None
+    characters: list[str] = Field(default_factory=list)
+    description: str | None = None
+    source_chapter: int | None = None
+
+
+class ThreadSummary(BaseModel):
+    """One open or resolved story question."""
+
+    thread_id: str
+    title: str
+    detail: str | None = None
+    status: str
+    opened_chapter: int | None = None
+    resolved_chapter: int | None = None
+
+
+class ClueStatusSummary(BaseModel):
+    """One clue with its current story status."""
+
+    clue_id: str
+    description: str
+    introduced_chapter: int | None = None
+    resolved_chapter: int | None = None
+    resolution_status: str
+    is_red_herring: bool = False
+
+
+class MemoryUpdateSummary(BaseModel):
+    """What one approval stored, as counts."""
+
+    chapter_number: int
+    counts: dict[str, int] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+class RejectedChapterSummary(BaseModel):
+    """One chapter that was drafted but never approved."""
+
+    chapter_number: int
+    title: str | None = None
+    status: str
+
+
+class MemoryOverview(BaseModel):
+    """Response of ``GET /api/workflows/memory``."""
+
+    chapters: list[ChapterSummary] = Field(default_factory=list)
+    summaries: list[ChapterMemorySummary] = Field(default_factory=list)
+    facts: list[FactSummary] = Field(default_factory=list)
+    knowledge: list[KnowledgeSummary] = Field(default_factory=list)
+    events: list[EventSummary] = Field(default_factory=list)
+    threads: list[ThreadSummary] = Field(default_factory=list)
+    clues: list[ClueStatusSummary] = Field(default_factory=list)
+    updates: list[MemoryUpdateSummary] = Field(default_factory=list)
+    rejected_chapters: list[RejectedChapterSummary] = Field(default_factory=list)
+    rejected_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class ImpactHit(BaseModel):
+    """One stored item that mentions the checked change."""
+
+    kind: str
+    title: str
+    detail: str
+
+
+class ImpactRequest(BaseModel):
+    """Body of ``POST /api/workflows/memory/impact``."""
+
+    query: str = Field(min_length=1, max_length=500)
+
+
+class ImpactResponse(BaseModel):
+    """Response of ``POST /api/workflows/memory/impact``."""
+
+    query: str
+    found: list[ImpactHit] = Field(default_factory=list)
+    count: int = 0
 
 
 class StartEditorialRequest(BaseModel):

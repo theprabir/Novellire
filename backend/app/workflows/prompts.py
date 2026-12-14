@@ -627,6 +627,44 @@ def proofreading_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def memory_update_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = [_chapter_context_block(data)]
+    final_text = str(
+        data.get("final_text")
+        or data.get("chapter_draft")
+        or data.get("proofreading")
+        or data.get("chapter_text")
+        or ""
+    )
+    if final_text:
+        parts.append(f"The approved chapter text:\n{final_text}")
+    parts.append(
+        "Task: update the story memory for chapter "
+        f"{data.get('chapter_number') or '?'} from the approved text only. "
+        "Write exactly these sections, in this order:\n\n"
+        "## Summary\n"
+        "One short paragraph: what happens in this chapter, in story order.\n\n"
+        "## Fact: <subject>\n"
+        "Predicate: <>\nObject: <>\nCategory: <>\n\n"
+        "## Knowledge: <character name, or Reader>\n"
+        "Type: knows, believes, suspects or false belief\nFact: one short sentence\n\n"
+        "## Event: <title>\n"
+        "Date: <>\nDuration: <>\nLocation: <>\nCharacters: <>\nDescription: <>\n\n"
+        "## Thread: <open question>\n"
+        "Status: open or resolved\nDetail: <>\n\n"
+        "## Clue update: <clue label already used in the story>\n"
+        "Action: introduced, advanced or resolved\nDetail: <>\n\n"
+        "Repeat the Fact, Knowledge, Event, Thread and Clue update blocks as "
+        "needed. Write 'None.' under a heading when the chapter has nothing of "
+        "that kind. Record only what the approved text shows. Do not invent "
+        "facts, do not rewrite the chapter, and do not add new plot."
+    )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def critique_messages(concept: str) -> list[dict[str, str]]:
     user = (
         f"Story concept to review:\n{concept}\n\n"
@@ -725,6 +763,8 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return recheck_messages(data)
     if step_key == "proofreading":
         return proofreading_messages(data)
+    if step_key == "memory_update":
+        return memory_update_messages(data)
     raise KeyError(step_key)
 
 
@@ -744,6 +784,7 @@ __all__ = [
     "critique_messages",
     "dossier_messages",
     "master_plot_messages",
+    "memory_update_messages",
     "messages_for_step",
     "more_facts",
     "mystery_messages",

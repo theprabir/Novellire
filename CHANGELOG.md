@@ -27,6 +27,29 @@ Rules:
 
 ---
 
+## [0.11.0] — Phase 11: Narrative memory
+
+Novellire now remembers what each approved chapter established. After the chapter text is final, a
+memory step reads the approved text and lists a summary, story facts, who knows what, events, open
+questions and clue changes. Only the author approval stores that list, in the same transaction as the
+chapter. The next chapter context then receives the stored memory, so later chapters build on what
+earlier approved chapters actually established. A Story memory screen shows the memory, keeps rejected
+and cancelled work apart, and checks what a planned change would touch. Phase 11 is complete.
+
+### Added — Backend (`backend/`)
+
+- Storage: new tables for chapter summaries, story events and open questions, plus a memory-update
+  record per approval. New story events and open questions start from memory; facts and character
+  knowledge reuse the existing tables.
+- Workflow engine: a memory update step in chapter production and editorial review. Approval stores
+  the summary, facts, knowledge rows, events, threads and clue status in one transaction, and writes
+  `Chapters/Chapter_NNN/summary.md`. Chapter context now includes the stored memory of earlier
+  approved chapters.
+- Roles: `memory` is now an available model role for the memory update step.
+- API: `GET /api/workflows/memory` for the stored memory and rejected counts, and
+  `POST /api/workflows/memory/impact` for the change check. Completed chapter and editorial runs
+  report `memory_counts`.
+
 ## [0.10.0] — Phase 10: Editorial system
 
 Novellire can now review an approved chapter before it is final. One guided editorial run checks one

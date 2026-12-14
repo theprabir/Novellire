@@ -658,6 +658,7 @@ export interface WorkflowRun {
   plot_id: string | null;
   chapter_id: string | null;
   chapter_number: number | null;
+  memory_counts: Record<string, number> | null;
   waiting_for: string | null;
   research_sources: ResearchSource[];
   research_notes: ResearchNote[];
@@ -920,6 +921,107 @@ export function startEditorialWorkflow(chapterNumber: number): Promise<WorkflowR
   return request<WorkflowRun>("/workflows/editorial/start", {
     method: "POST",
     body: { chapter_number: chapterNumber },
+  });
+}
+
+// -- story memory -------------------------------------------------------------
+
+export interface ChapterMemorySummary {
+  chapter_number: number;
+  summary: string;
+  updated_at: string | null;
+}
+
+export interface FactRecord {
+  fact_id: string;
+  category: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  source_chapter: number | null;
+}
+
+export interface KnowledgeRecord {
+  knowledge_id: string;
+  character: string;
+  fact: string;
+  knowledge_type: string;
+  learned_chapter: number | null;
+}
+
+export interface EventRecord {
+  event_id: string;
+  title: string;
+  story_date: string | null;
+  location: string | null;
+  characters: string[];
+  description: string | null;
+  source_chapter: number | null;
+}
+
+export interface ThreadRecord {
+  thread_id: string;
+  title: string;
+  detail: string | null;
+  status: string;
+  opened_chapter: number | null;
+  resolved_chapter: number | null;
+}
+
+export interface ClueStatusRecord {
+  clue_id: string;
+  description: string;
+  introduced_chapter: number | null;
+  resolved_chapter: number | null;
+  resolution_status: string;
+  is_red_herring: boolean;
+}
+
+export interface MemoryUpdateRecord {
+  chapter_number: number;
+  counts: Record<string, number>;
+  created_at: string | null;
+}
+
+export interface MemoryOverview {
+  chapters: ChapterRecord[];
+  summaries: ChapterMemorySummary[];
+  facts: FactRecord[];
+  knowledge: KnowledgeRecord[];
+  events: EventRecord[];
+  threads: ThreadRecord[];
+  clues: ClueStatusRecord[];
+  updates: MemoryUpdateRecord[];
+  rejected_chapters: RejectedChapterRecord[];
+  rejected_counts: Record<string, number>;
+}
+
+export interface RejectedChapterRecord {
+  chapter_number: number;
+  title: string | null;
+  status: string;
+}
+
+export interface ImpactHit {
+  kind: string;
+  title: string;
+  detail: string;
+}
+
+export interface ImpactResult {
+  query: string;
+  found: ImpactHit[];
+  count: number;
+}
+
+export function fetchMemoryOverview(): Promise<MemoryOverview> {
+  return request<MemoryOverview>("/workflows/memory");
+}
+
+export function checkMemoryImpact(query: string): Promise<ImpactResult> {
+  return request<ImpactResult>("/workflows/memory/impact", {
+    method: "POST",
+    body: { query },
   });
 }
 

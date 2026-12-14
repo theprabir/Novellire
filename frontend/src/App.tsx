@@ -26,6 +26,7 @@ import { BibleView } from "./ui/bible-view";
 import { PlotView } from "./ui/plot-view";
 import { ChapterView } from "./ui/chapter-view";
 import { EditorialView } from "./ui/editorial-view";
+import { MemoryView } from "./ui/memory-view";
 import { useBackendConnection } from "./hooks/use-connection";
 import { useConversations } from "./hooks/use-conversations";
 import { useProject } from "./hooks/use-project";
@@ -47,6 +48,7 @@ const FEATURE_LABELS: Record<string, string> = {
   plot_architecture: "Plot architecture",
   chapter_production: "Chapter production",
   editorial_review: "Editorial review",
+  narrative_memory: "Story memory",
   manuscript_export: "Manuscript export (DOCX)",
 };
 
@@ -324,6 +326,14 @@ export function App() {
             {view === "editorial" ? (
               <EditorialView
                 key={`editorial-${project.project.id}`}
+                projectId={project.project.id}
+                projectName={project.project.name}
+              />
+            ) : null}
+
+            {view === "memory" ? (
+              <MemoryView
+                key={`memory-${project.project.id}`}
                 projectId={project.project.id}
                 projectName={project.project.name}
               />

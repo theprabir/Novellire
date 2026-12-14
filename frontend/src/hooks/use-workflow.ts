@@ -21,6 +21,7 @@ import {
   fetchChapterWorkflow,
   fetchCreativeWorkflow,
   fetchEditorialWorkflow,
+  fetchMemoryOverview,
   fetchPlotWorkflow,
   fetchResearch,
   retryWorkflowRun,
@@ -34,6 +35,7 @@ import {
   type ChapterOverview,
   type CreativeOverview,
   type EditorialOverview,
+  type MemoryOverview,
   type PlotOverview,
   type ResearchOverview,
   type StartWorkflowInput,
@@ -268,6 +270,20 @@ export interface ChapterWorkflow extends Omit<RunState<ChapterOverview>, "data">
   start: (chapterNumber: number, wordCountTarget: number | null) => Promise<boolean>;
   approveOutline: () => Promise<boolean>;
   approve: () => Promise<boolean>;
+}
+
+export interface MemoryWorkflow extends Omit<RunState<MemoryOverview>, "data"> {
+  overview: MemoryOverview | null;
+}
+
+/** Stored story memory. Approval writes it; this screen only reads it. */
+export function useMemoryWorkflow(projectId: string | null): MemoryWorkflow {
+  const state = useRun(projectId, fetchMemoryOverview, () => null);
+
+  return {
+    ...state,
+    overview: state.data,
+  };
 }
 
 /** Chapter production run, from the approved plot plan. */

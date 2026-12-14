@@ -143,7 +143,7 @@ frontend/src/
 | 8 | Plot architecture | ✅ Completed |
 | 9 | Chapter production | ✅ Completed |
 | 10 | Editorial system | ✅ Completed |
-| 11 | Narrative memory | Planned |
+| 11 | Narrative memory | ✅ Completed |
 | 12 | Publishing (DOCX) | Planned |
 | 13 | Installer and distribution | Planned |
 

@@ -451,6 +451,71 @@ class PlotPlanRecord(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class ChapterSummary(SQLModel, table=True):
+    """One summary per approved chapter. Written on approval, read later."""
+
+    __tablename__ = "chapter_summaries"
+
+    summary_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    chapter_id: str | None = Field(default=None, foreign_key="chapters.chapter_id", index=True)
+    chapter_number: int = Field(index=True)
+    summary: str
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class StoryEvent(SQLModel, table=True):
+    """An event that happened in an approved chapter (what actually happened)."""
+
+    __tablename__ = "story_events"
+
+    event_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    title: str = Field(max_length=200)
+    story_date: str | None = Field(default=None, max_length=100)
+    duration: str | None = Field(default=None, max_length=50)
+    location: str | None = Field(default=None, max_length=200)
+    characters: str | None = Field(default=None)  # JSON array of names
+    description: str | None = Field(default=None)
+    source_chapter: int | None = Field(default=None, index=True)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    is_approved: bool = Field(default=True)
+    version: int = Field(default=1)
+
+
+class UnresolvedThread(SQLModel, table=True):
+    """A question the story has opened and not yet answered."""
+
+    __tablename__ = "unresolved_threads"
+
+    thread_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    title: str = Field(max_length=200)
+    detail: str | None = Field(default=None)
+    status: str = Field(default="open", max_length=20)  # open, resolved
+    opened_chapter: int | None = Field(default=None, index=True)
+    resolved_chapter: int | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    is_approved: bool = Field(default=True)
+    version: int = Field(default=1)
+
+
+class MemoryUpdate(SQLModel, table=True):
+    """One approval's memory write. Counts what the approval stored."""
+
+    __tablename__ = "memory_updates"
+
+    update_id: str = Field(default_factory=new_uuid, primary_key=True)
+    project_id: str = Field(foreign_key="projects.project_id", index=True)
+    run_id: str | None = Field(default=None, max_length=64)
+    chapter_number: int = Field(index=True)
+    counts: str = "{}"  # JSON: facts, knowledge, events, threads, clues
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class AuditReport(SQLModel, table=True):
     """Structured audit findings."""
 
@@ -575,6 +640,10 @@ def get_all_models() -> list[type[SQLModel]]:
         StoryConcept,
         StoryBibleRecord,
         PlotPlanRecord,
+        ChapterSummary,
+        StoryEvent,
+        UnresolvedThread,
+        MemoryUpdate,
         AuditReport,
         ResearchSource,
         ResearchNote,

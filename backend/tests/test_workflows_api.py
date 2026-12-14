@@ -254,6 +254,22 @@ class FakeModel:
                 answer = "1. Still open: pacing\nVerdict: Needs work"
             else:
                 answer = "1. Fixed\nVerdict: Ready"
+        elif "update the story memory for chapter" in text:
+            answer = (
+                "## Summary\nMara finds the diary and learns someone entered.\n\n"
+                "## Fact: Mara Ellison\nPredicate: found\nObject: the diary\n"
+                "Category: event\n\n"
+                "## Knowledge: Mara Ellison\nType: knows\n"
+                "Fact: The diary describes murders.\n\n"
+                "## Event: The diary is found\nDate: Year 1, spring\n"
+                "Duration: One night\nLocation: Lamp room\n"
+                "Characters: Mara Ellison\n"
+                "Description: Mara finds the diary in the lamp room.\n\n"
+                "## Thread: Who wrote the diary\nStatus: open\n"
+                "Detail: The author is unknown.\n\n"
+                "## Clue update: The wet lamp room floor\n"
+                "Action: advanced\nDetail: Mara noticed the wet floor."
+            )
         elif "proofread this chapter" in text:
             if "dawn instead" in text:
                 answer = "Wind pressed at the glass. Mara climbed at dawn instead."
@@ -1073,6 +1089,112 @@ def test_editorial_runs_second_repair_when_recheck_needs_work(
         launch_folder / "Chapters" / "Chapter_001" / "outline.md"
     ).read_text(encoding="utf-8")
     assert "Scene 1" in outline
+
+
+def test_memory_is_stored_only_after_chapter_approval(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert step(ready, "memory_update")["status"] == "done"
+    before = app_client.get("/api/workflows/memory").json()
+    assert before["summaries"] == []
+    assert before["facts"] == []
+
+    approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    overview = app_client.get("/api/workflows/memory").json()
+    assert overview["summaries"][0]["summary"].startswith("Mara finds the diary")
+    assert any(
+        row["subject"] == "Mara Ellison" and row["object"] == "the diary"
+        for row in overview["facts"]
+    )
+    assert overview["knowledge"][0]["character"] == "Mara Ellison"
+    assert overview["knowledge"][0]["fact"] == "The diary describes murders."
+    assert overview["events"][0]["title"] == "The diary is found"
+    assert overview["threads"][0]["title"] == "Who wrote the diary"
+    assert overview["threads"][0]["status"] == "open"
+    clue = {row["description"]: row for row in overview["clues"]}[
+        "The floor is wet before any fog."
+    ]
+    assert clue["introduced_chapter"] == 1
+    assert overview["updates"][0]["chapter_number"] == 1
+    assert overview["updates"][0]["counts"]["facts"] == 1
+    assert overview["updates"][0]["counts"]["events"] == 1
+    summary_file = launch_folder / "Chapters" / "Chapter_001" / "summary.md"
+    assert "Mara finds the diary" in summary_file.read_text(encoding="utf-8")
+
+
+def test_next_chapter_receives_stored_memory(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_chapter_one(app_client)
+    second = start_chapter(app_client, 9)
+    ready = waiting_at(app_client, second["run_id"], "outline_approval")
+    context = step(ready, "context")["output"]
+    assert "Story memory from approved chapters" in context
+    assert "Mara finds the diary and learns someone entered." in context
+    assert "Mara Ellison found the diary" in context
+    assert "Who knows what" in context
+    assert "The diary describes murders." in context
+    assert "Who wrote the diary" in context
+    assert "The floor is wet before any fog." in context
+
+
+def test_revise_and_cancel_write_no_memory(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(app_client, run["run_id"], "approval")
+    app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Make the entry colder."},
+    )
+    waiting_at(app_client, run["run_id"], "approval")
+    assert app_client.get("/api/workflows/memory").json()["facts"] == []
+    cancelled = app_client.post(f"/api/workflows/runs/{run['run_id']}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    overview = app_client.get("/api/workflows/memory").json()
+    assert overview["summaries"] == []
+    assert overview["updates"] == []
+    assert overview["rejected_counts"]["cancelled_runs"] >= 1
+
+
+def test_memory_impact_finds_stored_items(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_chapter_one(app_client)
+    response = app_client.post(
+        "/api/workflows/memory/impact", json={"query": "diary"}
+    )
+    assert response.status_code == 200, response.text
+    found = response.json()["found"]
+    kinds = {row["kind"] for row in found}
+    assert "Fact" in kinds
+    assert "Open question" in kinds
+    assert response.json()["count"] >= 2
+
+    missing = app_client.post(
+        "/api/workflows/memory/impact", json={"query": "zzz-nothing"}
+    )
+    assert missing.json()["count"] == 0
+    blank = app_client.post("/api/workflows/memory/impact", json={"query": " "})
+    assert blank.status_code == 400
+
+
+def test_memory_role_is_available(client: TestClient) -> None:
+    roles = {role["role_id"]: role for role in client.get("/api/models").json()["roles"]}
+
+    assert roles["memory"]["available"] is True
 
 
 def test_editorial_roles_are_available(client: TestClient) -> None:

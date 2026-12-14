@@ -13,6 +13,12 @@ application never loses the work: the author resumes from the saved checkpoint.
 The chapter workflow builds one chapter from the approved plot plan: built-in
 context, a detailed outline for approval, then the draft. Approval saves a
 versioned draft, the approved chapter text, and files under Chapters/.
+
+Both approval paths then run one more model step, the memory update, which
+reads the approved text and lists what the chapter established: a summary,
+story facts, who knows what, events, open questions and clue changes. Only the
+approval stores that list as narrative memory, in the same transaction as the
+chapter itself, and the next chapter context reads the stored memory.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import status
-from sqlmodel import select
+from sqlmodel import Session, select
 
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
@@ -33,9 +39,12 @@ from app.database.models import (
     Chapter,
     ChapterDraft,
     ChapterOutline,
+    ChapterSummary,
     Character,
+    CharacterKnowledge,
     Clue,
     Location,
+    MemoryUpdate,
     PlotPlanRecord,
     PlotPoint,
     Relationship,
@@ -43,7 +52,10 @@ from app.database.models import (
     ResearchSource,
     StoryBibleRecord,
     StoryConcept,
+    StoryEvent,
+    StoryFact,
     TimelineEntry,
+    UnresolvedThread,
     WorkflowRun,
     WorkflowStep,
     WorldRule,
@@ -96,6 +108,7 @@ CHAPTER_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("chapter_outline", "Detailed outline", "chapter_planning"),
     ("outline_approval", "Your outline approval", None),
     ("chapter_draft", "Chapter draft", "writing"),
+    ("memory_update", "Story memory update", "memory"),
     ("approval", "Your approval", None),
 )
 
@@ -112,6 +125,7 @@ EDITORIAL_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("repair2", "Second repair", "writing"),
     ("recheck2", "Second recheck", "continuity"),
     ("proofreading", "Proofreading", "proofreading"),
+    ("memory_update", "Story memory update", "memory"),
     ("approval", "Your approval", None),
 )
 
@@ -349,6 +363,7 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "plot_id": output.get("plot_id"),
         "chapter_id": data.get("chapter_id") or output.get("chapter_id"),
         "chapter_number": data.get("chapter_number"),
+        "memory_counts": output.get("memory_counts"),
         "waiting_for": (
             _PAUSE_AFTER.get(run.workflow_type, {}).get(run.current_step or "")
             if run.status == STATUS_WAITING
@@ -561,9 +576,15 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         for key in (
             "audit_plot", "audit_continuity", "audit_mystery",
             "audit_character", "audit_style", "repair", "repair2",
-            "recheck", "recheck2",
+            "recheck", "recheck2", "proofreading",
         ):
             data[key] = _text(steps, key)
+        data["final_text"] = (
+            _text(steps, "proofreading") or _text(steps, "repair2")
+            or _text(steps, "repair")
+        )
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+        data["final_text"] = _text(steps, "chapter_draft")
     return data
 
 
@@ -1751,7 +1772,572 @@ def _chapter_context(root: Path, chapter_number: int) -> str:
                 f"- {entry.title}: {entry.description or ''}" for entry in entries
             )
             parts.append(f"Timeline entries for this chapter:\n{names}")
+        memory = _memory_lines(session, _project_id(root), chapter_number)
+        if memory:
+            parts.append(memory)
     return "\n\n".join(part for part in parts if part)
+
+
+def _memory_lines(session: Session, project_id: str, before: int) -> str:
+    """Approved-chapter memory that belongs in a later chapter context."""
+
+    lines: list[str] = []
+    summaries = session.scalars(
+        select(ChapterSummary)
+        .where(ChapterSummary.project_id == project_id)
+        .where(ChapterSummary.chapter_number < before)
+        .order_by(ChapterSummary.chapter_number)
+    ).all()
+    if summaries:
+        lines.append("Chapter summaries:")
+        lines += [
+            f"- Chapter {row.chapter_number}: {row.summary}" for row in summaries
+        ]
+    facts = session.scalars(
+        select(StoryFact)
+        .where(StoryFact.project_id == project_id)
+        .where(StoryFact.is_approved == True)  # noqa: E712
+        .where(
+            (StoryFact.source_chapter == None)  # noqa: E711
+            | (StoryFact.source_chapter < before)
+        )
+        .order_by(StoryFact.source_chapter, StoryFact.created_at)
+        .limit(60)
+    ).all()
+    if facts:
+        lines.append("Established story facts from approved chapters:")
+        lines += [
+            f"- {row.subject} {row.predicate} {row.object}"
+            for row in facts
+        ]
+    joined = session.execute(
+        select(CharacterKnowledge, Character, StoryFact)
+        .join(Character, Character.character_id == CharacterKnowledge.character_id)
+        .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+        .where(CharacterKnowledge.project_id == project_id)
+        .where(
+            (CharacterKnowledge.learned_chapter == None)  # noqa: E711
+            | (CharacterKnowledge.learned_chapter < before)
+        )
+        .order_by(CharacterKnowledge.learned_chapter, CharacterKnowledge.created_at)
+        .limit(60)
+    ).all()
+    knowledge_lines = [
+        f"- {character.name} ({knowledge.knowledge_type}): {fact.subject}"
+        for knowledge, character, fact in joined
+        if fact.subject
+    ]
+    if knowledge_lines:
+        lines.append("Who knows what (from approved chapters):")
+        lines += knowledge_lines
+    events = session.scalars(
+        select(StoryEvent)
+        .where(StoryEvent.project_id == project_id)
+        .where(StoryEvent.is_approved == True)  # noqa: E712
+        .where(
+            (StoryEvent.source_chapter == None)  # noqa: E711
+            | (StoryEvent.source_chapter < before)
+        )
+        .order_by(StoryEvent.source_chapter, StoryEvent.created_at)
+        .limit(60)
+    ).all()
+    if events:
+        lines.append("What has happened so far:")
+        lines += [
+            f"- Chapter {row.source_chapter}: {row.title}"
+            + (f" - {row.description}" if row.description else "")
+            for row in events
+        ]
+    threads = session.scalars(
+        select(UnresolvedThread)
+        .where(UnresolvedThread.project_id == project_id)
+        .where(UnresolvedThread.status == "open")
+        .order_by(UnresolvedThread.opened_chapter, UnresolvedThread.created_at)
+    ).all()
+    if threads:
+        lines.append("Questions the story has opened and not yet answered:")
+        lines += [
+            f"- {row.title}" + (f": {row.detail}" if row.detail else "")
+            for row in threads
+        ]
+    clues = session.scalars(
+        select(Clue)
+        .where(Clue.project_id == project_id)
+        .where(Clue.resolution_status == "active")
+        .order_by(Clue.introduced_chapter, Clue.created_at)
+    ).all()
+    if clues:
+        lines.append("Clues that are still active:")
+        lines += [f"- {row.description}" for row in clues]
+    if not lines:
+        return ""
+    return "Story memory from approved chapters:\n" + "\n".join(lines)
+
+
+def _parse_memory_sections(text: str) -> dict[str, Any]:
+    """Parse the memory update step into summary, facts, knowledge and more."""
+
+    sections: dict[str, Any] = {
+        "summary": "", "facts": [], "knowledge": [],
+        "events": [], "threads": [], "clues": [],
+    }
+    prefixes = (
+        ("facts", "fact"), ("knowledge", "knowledge"), ("events", "event"),
+        ("threads", "thread"), ("clues", "clue"),
+    )
+    kind: str | None = None
+    current: dict[str, str] | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("##"):
+            header = line.lstrip("#").strip()
+            lowered = header.lower()
+            if lowered.startswith("summary"):
+                kind, current = "summary", None
+                continue
+            kind, current = None, None
+            for section_kind, prefix in prefixes:
+                if lowered.startswith(prefix):
+                    name = header.split(":", 1)[1].strip() if ":" in header else ""
+                    fields: dict[str, str] = {"name": name}
+                    sections[section_kind].append(fields)
+                    kind, current = section_kind, fields
+                    break
+            continue
+        if current is None:
+            if kind == "summary" and line:
+                sections["summary"] = (sections["summary"] + " " + line).strip()
+            continue
+        if line and ":" in line:
+            key, _, value = line.partition(":")
+            key = key.strip().strip("*").lower()
+            if key and len(key) <= 30 and " " not in key:
+                current[key] = value.strip().strip("*")
+                continue
+        current["_body"] = (current.get("_body", "") + raw + "\n").strip()
+    return sections
+
+
+def _field(item: dict[str, str], *keys: str) -> str:
+    """First non-empty value among the keys of one parsed memory block."""
+
+    for key in keys:
+        value = str(item.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _record_memory(
+    session: Session, run: WorkflowRun, number: int,
+    parsed: dict[str, Any],
+) -> dict[str, int]:
+    """Store one approved chapter memory. Runs inside the approval transaction."""
+
+    project_id = run.project_id
+    counts = {"facts": 0, "knowledge": 0, "events": 0, "threads": 0, "clues": 0}
+    characters = {
+        row.name.lower(): row.character_id
+        for row in session.scalars(
+            select(Character).where(Character.project_id == project_id)
+        ).all()
+    }
+
+    for old in session.scalars(
+        select(ChapterSummary)
+        .where(ChapterSummary.project_id == project_id)
+        .where(ChapterSummary.chapter_number == number)
+    ).all():
+        session.delete(old)
+    summary = str(parsed.get("summary") or "").strip()
+    if summary.lower().rstrip(".") == "none":
+        summary = ""
+    if summary:
+        session.add(ChapterSummary(
+            project_id=project_id, chapter_number=number, summary=summary,
+        ))
+
+    for item in parsed.get("facts", []):
+        subject = str(item.get("name") or "").strip()
+        obj = str(item.get("object") or "").strip()
+        if not subject or not obj:
+            continue
+        predicate = (str(item.get("predicate") or "is").strip() or "is")[:100]
+        category = (str(item.get("category") or "event").strip() or "event")[:50]
+        existing = session.scalars(
+            select(StoryFact).where(
+                StoryFact.project_id == project_id,
+                StoryFact.subject == subject[:200],
+                StoryFact.predicate == predicate,
+            )
+        ).first()
+        if existing is not None:
+            existing.object = obj[:200]
+            existing.category = category
+            existing.source_chapter = number
+            existing.is_approved = True
+            existing.version += 1
+            existing.updated_at = _now()
+            session.add(existing)
+        else:
+            session.add(StoryFact(
+                project_id=project_id,
+                category=category,
+                subject=subject[:200],
+                predicate=predicate,
+                object=obj[:200],
+                source_chapter=number,
+                is_approved=True,
+            ))
+        counts["facts"] += 1
+
+    for item in parsed.get("knowledge", []):
+        who = str(item.get("name") or "").strip()
+        text = _field(item, "fact", "_body")
+        character_id = characters.get(who.lower())
+        if not text or character_id is None:
+            continue
+        kind = str(item.get("type") or "knows").strip().lower().replace(" ", "_")
+        if kind not in ("knows", "believes", "suspects", "false_belief"):
+            kind = "knows"
+        fact = session.scalars(
+            select(StoryFact).where(
+                StoryFact.project_id == project_id,
+                StoryFact.subject == text[:200],
+                StoryFact.predicate == "known by",
+            )
+        ).first()
+        if fact is None:
+            fact = StoryFact(
+                project_id=project_id,
+                category="knowledge",
+                subject=text[:200],
+                predicate="known by",
+                object=who[:200],
+                source_chapter=number,
+                is_approved=True,
+            )
+            session.add(fact)
+            session.flush()
+        exists = session.scalars(
+            select(CharacterKnowledge).where(
+                CharacterKnowledge.character_id == character_id,
+                CharacterKnowledge.fact_id == fact.fact_id,
+                CharacterKnowledge.knowledge_type == kind,
+            )
+        ).first()
+        if exists is None:
+            session.add(CharacterKnowledge(
+                project_id=project_id,
+                character_id=character_id,
+                fact_id=fact.fact_id,
+                knowledge_type=kind,
+                learned_chapter=number,
+                is_approved=True,
+            ))
+        counts["knowledge"] += 1
+
+    for item in parsed.get("events", []):
+        title = str(item.get("name") or "").strip()
+        if not title:
+            continue
+        people = [
+            part.strip()
+            for part in str(item.get("characters") or "").replace(";", ",").split(",")
+            if part.strip()
+        ]
+        values = {
+            "story_date": (str(item.get("date") or "").strip()[:100] or None),
+            "duration": (str(item.get("duration") or "").strip()[:50] or None),
+            "location": (str(item.get("location") or "").strip()[:200] or None),
+            "characters": _json(people),
+            "description": _field(item, "description", "_body") or None,
+        }
+        event = session.scalars(
+            select(StoryEvent).where(
+                StoryEvent.project_id == project_id,
+                StoryEvent.title == title[:200],
+                StoryEvent.source_chapter == number,
+            )
+        ).first()
+        if event is None:
+            event = StoryEvent(
+                project_id=project_id, title=title[:200],
+                source_chapter=number, **values,
+            )
+        else:
+            for key, value in values.items():
+                setattr(event, key, value)
+            event.version += 1
+            event.updated_at = _now()
+        session.add(event)
+        counts["events"] += 1
+
+    for item in parsed.get("threads", []):
+        title = str(item.get("name") or "").strip()
+        if not title:
+            continue
+        status = str(item.get("status") or "open").strip().lower()
+        resolved = status.startswith("resolv")
+        detail = _field(item, "detail", "_body")
+        existing_thread = session.scalars(
+            select(UnresolvedThread).where(
+                UnresolvedThread.project_id == project_id,
+                UnresolvedThread.title == title[:200],
+            )
+        ).first()
+        if existing_thread is not None:
+            if detail:
+                existing_thread.detail = detail
+            if resolved:
+                existing_thread.status = "resolved"
+                existing_thread.resolved_chapter = number
+            existing_thread.version += 1
+            existing_thread.updated_at = _now()
+            session.add(existing_thread)
+        else:
+            session.add(UnresolvedThread(
+                project_id=project_id,
+                title=title[:200],
+                detail=detail or None,
+                status="resolved" if resolved else "open",
+                opened_chapter=number,
+                resolved_chapter=number if resolved else None,
+            ))
+        counts["threads"] += 1
+
+    plan_labels: dict[str, str] = {}
+    plan = session.scalars(
+        select(PlotPlanRecord)
+        .where(PlotPlanRecord.project_id == project_id)
+        .order_by(PlotPlanRecord.created_at.desc())
+    ).first()
+    if plan is not None:
+        for entry in json.loads(plan.clues_data or "[]"):
+            label = str(entry.get("label") or "").strip().lower()
+            description = str(entry.get("description") or "").strip()
+            if label and description:
+                plan_labels[label] = description
+    for item in parsed.get("clues", []):
+        label = str(item.get("name") or "").strip()
+        if not label:
+            continue
+        description = plan_labels.get(label.lower())
+        if not description:
+            continue
+        clue = session.scalars(
+            select(Clue).where(
+                Clue.project_id == project_id, Clue.description == description
+            )
+        ).first()
+        if clue is None:
+            continue
+        action = str(item.get("action") or "").strip().lower()
+        if action == "resolved":
+            clue.resolved_chapter = number
+            clue.resolution_status = "resolved"
+        elif action == "introduced" and clue.introduced_chapter is None:
+            clue.introduced_chapter = number
+        clue.version += 1
+        clue.updated_at = _now()
+        session.add(clue)
+        counts["clues"] += 1
+
+    session.add(MemoryUpdate(
+        project_id=project_id,
+        run_id=run.run_id,
+        chapter_number=number,
+        counts=_json(counts),
+    ))
+    return counts
+
+
+def memory_overview(root: Path) -> dict[str, Any]:
+    """The stored story memory of the novel, for the Story memory screen."""
+
+    chapters = approved_chapters(root)
+    with session_scope(root) as session:
+        project_id = _project_id(root)
+
+        def rows(model, *order):
+            return session.scalars(
+                select(model)
+                .where(model.project_id == project_id)
+                .order_by(*order)
+            ).all()
+
+        summaries = [
+            {"chapter_number": row.chapter_number, "summary": row.summary,
+             "updated_at": row.updated_at}
+            for row in rows(ChapterSummary, ChapterSummary.chapter_number)
+        ]
+        facts = [
+            {"fact_id": row.fact_id, "category": row.category,
+             "subject": row.subject, "predicate": row.predicate,
+             "object": row.object, "source_chapter": row.source_chapter}
+            for row in session.scalars(
+                select(StoryFact)
+                .where(StoryFact.project_id == project_id)
+                .where(StoryFact.is_approved == True)  # noqa: E712
+                .order_by(StoryFact.source_chapter, StoryFact.created_at)
+            ).all()
+        ]
+        joined = session.execute(
+            select(CharacterKnowledge, Character, StoryFact)
+            .join(Character, Character.character_id == CharacterKnowledge.character_id)
+            .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+            .where(CharacterKnowledge.project_id == project_id)
+            .order_by(CharacterKnowledge.learned_chapter)
+        ).all()
+        knowledge = [
+            {"knowledge_id": item.knowledge_id, "character": character.name,
+             "fact": fact.subject, "knowledge_type": item.knowledge_type,
+             "learned_chapter": item.learned_chapter}
+            for item, character, fact in joined
+        ]
+        events = [
+            {"event_id": row.event_id, "title": row.title,
+             "story_date": row.story_date, "location": row.location,
+             "characters": json.loads(row.characters or "[]"),
+             "description": row.description, "source_chapter": row.source_chapter}
+            for row in rows(StoryEvent, StoryEvent.source_chapter, StoryEvent.created_at)
+        ]
+        threads = [
+            {"thread_id": row.thread_id, "title": row.title, "detail": row.detail,
+             "status": row.status, "opened_chapter": row.opened_chapter,
+             "resolved_chapter": row.resolved_chapter}
+            for row in rows(
+                UnresolvedThread,
+                UnresolvedThread.opened_chapter, UnresolvedThread.created_at,
+            )
+        ]
+        clues = [
+            {"clue_id": row.clue_id, "description": row.description,
+             "introduced_chapter": row.introduced_chapter,
+             "resolved_chapter": row.resolved_chapter,
+             "resolution_status": row.resolution_status,
+             "is_red_herring": row.is_red_herring}
+            for row in rows(Clue, Clue.introduced_chapter, Clue.created_at)
+        ]
+        updates = [
+            {"chapter_number": row.chapter_number,
+             "counts": json.loads(row.counts or "{}"), "created_at": row.created_at}
+            for row in rows(MemoryUpdate, MemoryUpdate.created_at.desc())
+        ]
+
+        def count(model, *conditions):
+            return len(session.scalars(
+                select(model).where(model.project_id == project_id, *conditions)
+            ).all())
+
+        rejected_chapters = [
+            {"chapter_number": row.chapter_number, "title": row.title,
+             "status": row.status}
+            for row in session.scalars(
+                select(Chapter)
+                .where(Chapter.project_id == project_id)
+                .where(Chapter.is_approved == False)  # noqa: E712
+                .order_by(Chapter.chapter_number)
+            ).all()
+            if row.draft_content or row.status in ("drafting", "reviewing")
+        ]
+        rejected_counts = {
+            "rejected_chapters": len(rejected_chapters),
+            "dismissed_audits": count(
+                AuditReport, AuditReport.status == "dismissed"
+            ),
+            "cancelled_runs": count(WorkflowRun, WorkflowRun.status == "cancelled"),
+        }
+    return {
+        "chapters": chapters,
+        "summaries": summaries,
+        "facts": facts,
+        "knowledge": knowledge,
+        "events": events,
+        "threads": threads,
+        "clues": clues,
+        "updates": updates,
+        "rejected_chapters": rejected_chapters,
+        "rejected_counts": rejected_counts,
+    }
+
+
+def story_impact(root: Path, query: str) -> dict[str, Any]:
+    """Stored memory that mentions a fact, name or question the author gives."""
+
+    clean = " ".join(query.split()).strip()
+    if not clean:
+        raise WorkflowInputError("Type a fact, a name or a question first.")
+    needle = clean.lower()
+
+    def mentions(*values: object) -> bool:
+        return any(needle in str(value or "").lower() for value in values)
+
+    def hit(kind: str, title: str, detail: str) -> dict[str, str]:
+        return {"kind": kind, "title": title, "detail": detail}
+
+    found: list[dict[str, str]] = []
+    with session_scope(root) as session:
+        project_id = _project_id(root)
+
+        def rows(model):
+            return session.scalars(
+                select(model).where(model.project_id == project_id)
+            ).all()
+
+        for row in rows(Character):
+            if mentions(row.name, row.role, row.motivations, row.secrets):
+                found.append(hit("Character", row.name, row.role or "Story Bible character"))
+        for row in rows(StoryFact):
+            if mentions(row.subject, row.predicate, row.object):
+                found.append(hit(
+                    "Fact", f"{row.subject} {row.predicate} {row.object}",
+                    f"Established in chapter {row.source_chapter or '?'}",
+                ))
+        joined = session.execute(
+            select(CharacterKnowledge, Character, StoryFact)
+            .join(Character, Character.character_id == CharacterKnowledge.character_id)
+            .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+            .where(CharacterKnowledge.project_id == project_id)
+        ).all()
+        for item, character, fact in joined:
+            if mentions(character.name, fact.subject):
+                found.append(hit(
+                    "Knowledge", f"{character.name} ({item.knowledge_type})", fact.subject,
+                ))
+        for row in rows(StoryEvent):
+            if mentions(row.title, row.description, row.location, row.characters):
+                found.append(hit("Event", row.title, f"Chapter {row.source_chapter or '?'}"))
+        for row in rows(UnresolvedThread):
+            if mentions(row.title, row.detail):
+                found.append(hit("Open question", row.title, row.status))
+        for row in rows(Clue):
+            if mentions(row.description, row.actual_significance):
+                found.append(hit("Clue", row.description, row.resolution_status))
+        for row in rows(TimelineEntry):
+            if mentions(row.title, row.description):
+                found.append(hit("Timeline", row.title, f"Chapter {row.related_chapter or '?'}"))
+        for row in rows(Chapter):
+            if mentions(row.approved_content):
+                found.append(hit(
+                    "Chapter", f"Chapter {row.chapter_number}: {row.title or 'no title'}",
+                    "Approved text mentions this",
+                ))
+        plan = session.scalars(
+            select(PlotPlanRecord)
+            .where(PlotPlanRecord.project_id == project_id)
+            .order_by(PlotPlanRecord.created_at.desc())
+        ).first()
+        if plan is not None and mentions(plan.master_plot, plan.mystery):
+            found.append(hit("Plot plan", plan.title, "The approved plan mentions this"))
+        bible = session.scalars(
+            select(StoryBibleRecord)
+            .where(StoryBibleRecord.project_id == project_id)
+            .order_by(StoryBibleRecord.created_at.desc())
+        ).first()
+        if bible is not None and mentions(bible.overview, bible.research_dossier):
+            found.append(hit("Story Bible", bible.title, "The approved bible mentions this"))
+    return {"query": clean, "found": found, "count": len(found)}
 
 
 def start_chapter(
@@ -1777,7 +2363,7 @@ def start_chapter(
             f"There is no approved outline for chapter {chapter_number} "
             "in the plot plan."
         )
-    for role in ("chapter_planning", "writing"):
+    for role in ("chapter_planning", "writing", "memory"):
         chosen = selection.select_for_role(data_dir, role)
         if chosen.profile is None:
             raise WorkflowModelError(chosen.reason)
@@ -1869,7 +2455,7 @@ def approve_outline(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
 
 def _write_chapter_files(
     root: Path, number: int, *, draft: str, version: int,
-    outline: str = "", audits: str = "",
+    outline: str = "", audits: str = "", summary: str = "",
 ) -> None:
     base = root / "Chapters" / f"Chapter_{number:03d}"
     base.mkdir(parents=True, exist_ok=True)
@@ -1884,6 +2470,8 @@ def _write_chapter_files(
     write(base / "approved.md", f"# Chapter {number}\n\n{draft}")
     if audits:
         write(base / "audits.md", f"# Chapter {number} editorial review\n\n{audits}")
+    if summary:
+        write(base / "summary.md", f"# Chapter {number} summary\n\n{summary}")
 
 
 def _outline_title(outline: str) -> str:
@@ -1906,6 +2494,7 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
     number = int(data.get("chapter_number") or 0)
     outline = str(data.get("approved_outline") or _text(steps, "chapter_outline"))
     approval = next((s for s in steps if s.step_key == "approval"), None)
+    parsed = _parse_memory_sections(_text(steps, "memory_update"))
     word_count = len(draft.split())
     title = _outline_title(outline)
 
@@ -1950,6 +2539,7 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
         chapter.updated_at = _now()
         session.add(chapter)
         chapter_id = chapter.chapter_id
+        counts = _record_memory(session, run, number, parsed)
 
         stored = session.get(WorkflowRun, run_id)
         if stored is not None:
@@ -1958,6 +2548,7 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
             stored.output_data = _json({
                 "chapter_id": chapter_id,
                 "chapter_number": number,
+                "memory_counts": counts,
             })
             stored.completed_at = _now()
             stored.error = None
@@ -1969,7 +2560,10 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
                 row.finished_at = _now()
                 session.add(row)
 
-    _write_chapter_files(root, number, outline=outline, draft=draft, version=version)
+    _write_chapter_files(
+        root, number, outline=outline, draft=draft, version=version,
+        summary=str(parsed.get("summary") or ""),
+    )
     return run_dict(root, _require_run(root, run_id))
 
 
@@ -2085,7 +2679,10 @@ def start_editorial(
         raise WorkflowStateError(
             f"Chapter {chapter_number} has no text to review."
         )
-    for role in ("continuity", "plot", "character", "style", "writing", "proofreading"):
+    for role in (
+        "continuity", "plot", "character", "style",
+        "writing", "proofreading", "memory",
+    ):
         chosen = selection.select_for_role(data_dir, role)
         if chosen.profile is None:
             raise WorkflowModelError(chosen.reason)
@@ -2153,6 +2750,7 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
     if proof_text:
         audits_block += f"\n\n## Proofreading notes\n{proof_text}"
 
+    parsed = _parse_memory_sections(_text(steps, "memory_update"))
     word_count = len(final_text.split())
     with session_scope(root) as session:
         chapter = _editorial_chapter(root, run)
@@ -2209,6 +2807,7 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
         chapter.updated_at = _now()
         session.add(chapter)
         chapter_id = chapter.chapter_id
+        counts = _record_memory(session, run, number, parsed)
 
         stored = session.get(WorkflowRun, run_id)
         if stored is not None:
@@ -2217,6 +2816,7 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
             stored.output_data = _json({
                 "chapter_id": chapter_id,
                 "chapter_number": number,
+                "memory_counts": counts,
             })
             stored.completed_at = _now()
             stored.error = None
@@ -2230,6 +2830,7 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
 
     _write_chapter_files(
         root, number, draft=final_text, version=version, audits=audits_block,
+        summary=str(parsed.get("summary") or ""),
     )
     return run_dict(root, _require_run(root, run_id))
 
@@ -2390,6 +2991,7 @@ __all__ = [
     "latest_plan",
     "latest_run",
     "latest_typed",
+    "memory_overview",
     "plot_dict",
     "retry",
     "revise",
@@ -2401,4 +3003,5 @@ __all__ = [
     "start_chapter",
     "start_editorial",
     "start_plot",
+    "story_impact",
 ]

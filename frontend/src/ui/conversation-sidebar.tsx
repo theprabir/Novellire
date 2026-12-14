@@ -16,6 +16,7 @@ export type View =
   | "plot"
   | "chapter"
   | "editorial"
+  | "memory"
   | "project"
   | "settings";
 
@@ -188,6 +189,14 @@ export function ConversationSidebar({
           onClick={() => onView("editorial")}
         >
           Editorial review
+        </button>
+        <button
+          type="button"
+          className="sidebar__nav-item"
+          aria-current={view === "memory" ? "page" : undefined}
+          onClick={() => onView("memory")}
+        >
+          Story memory
         </button>
         <button
           type="button"
