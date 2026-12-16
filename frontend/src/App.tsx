@@ -31,6 +31,7 @@ import { MemoryView } from "./ui/memory-view";
 import { PublishingView } from "./ui/publishing-view";
 import { useBackendConnection } from "./hooks/use-connection";
 import { useConversations } from "./hooks/use-conversations";
+import { useNovelContext } from "./hooks/use-novel-context";
 import { useProject } from "./hooks/use-project";
 import { useTheme } from "./hooks/use-theme";
 import { ApiProblem, fetchInfo, type ApiInfoResponse } from "./services/client";
@@ -78,6 +79,7 @@ export function App() {
   const [view, setView] = useState<View>("chat");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [contextOpen, setContextOpen] = useState(true);
+  const novelContext = useNovelContext(project?.project.id ?? null, view);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,7 +133,7 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand__name">Novellire</span>
-          <span className="brand__tagline">Your AI-assisted novel-writing studio</span>
+          <span className="brand__tagline">Novel-writing studio</span>
         </div>
         <div className="topbar__controls">
           {project ? (
@@ -284,6 +286,7 @@ export function App() {
                 onCreateConversation={() => startConversation(false)}
                 onConversationChanged={handleConversationChanged}
                 onOpenSettings={() => setView("settings")}
+                novelContext={novelContext.context}
               />
             ) : null}
 
@@ -441,14 +444,20 @@ export function App() {
           </main>
 
           {contextOpen ? (
-            <ContextPanel project={project} conversation={activeConversation} />
+            <ContextPanel
+              project={project}
+              conversation={activeConversation}
+              context={novelContext.context}
+            />
           ) : null}
         </div>
       )}
 
-      <footer className="footer">
-        <span>Novellire runs entirely on this computer unless you connect an AI provider.</span>
-      </footer>
+      {!project ? (
+        <footer className="footer">
+          <span>Novellire runs entirely on this computer unless you connect an AI provider.</span>
+        </footer>
+      ) : null}
     </div>
   );
 }

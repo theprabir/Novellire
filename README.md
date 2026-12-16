@@ -2,14 +2,14 @@
 
 **Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
 
-> **Status: Phase 12 of 13 complete — Publishing. Current version `0.12.0`.**
+> **Status: Phase 12 of 13 complete — Publishing. Current version `0.12.1`.**
 > The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
 > In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
 > **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
 > **Research and Story Bible** builds the bible from the approved concept: a research plan, a pause for your sources and notes, then the dossier, characters, world, relationships and timeline. Only your approval saves the bible as canon.
 > **Plot architecture** builds the plot plan from the approved bible: master plot, mystery architecture, story timeline, character arcs, chapter outlines and a validation. Only your approval saves the plan as canon.
 > **Chapter production** writes one chapter from the approved plot plan: it builds the story context, writes a detailed outline for your approval, then writes the draft. Only your approval of the chapter saves it as canon.
-> **Settings** keeps a list of model connections (local models and cloud services), with a key only where the service needs one, a free-only mode, a daily request limit and a model choice for every available writing task. Without a usable model Novellire keeps your work and says why it cannot answer. Publishing builds a formatted manuscript file from the approved chapters and reviews the whole novel.
+> **Models & Providers** keeps a list of connections (local models and cloud services), with a key only where the service needs one. It checks a connection, fetches every model the service offers and lets you import only the models you choose, with a searchable list, capabilities and context window where the service reports them. Only imported, enabled models appear in the chat model picker and per-task choices. A free-only mode, a daily request limit and usage counts sit beside the choices. Without a usable model Novellire keeps your work and says why it cannot answer. The chat composer also offers writing actions (Brainstorm, Continue, Rewrite, Improve, Critique, Research) and the side panel shows the approved Story Bible and latest chapter. Publishing builds a formatted manuscript file from the approved chapters and reviews the whole novel.
 
 ---
 
@@ -45,6 +45,8 @@ Novellire is designed around three ideas:
 | Free-only mode and a daily request limit, enforced before each call | ✅ Phase 5 |
 | Request and token usage for today and this month (no money totals) | ✅ Phase 5 |
 | A model choice for every available writing task, starting with the chat | ✅ Phase 5 |
+| Live model discovery with a searchable, categorized import list; only imported, enabled models appear in pickers | ✅ v0.12.1 |
+| Compact chat workspace: searchable model picker, writing actions, message edit/regenerate/delete, approved story context | ✅ v0.12.1 |
 | Guided creative development: brainstorm, concept, critique, validation, approval | ✅ Phase 6 |
 | Four brainstormed directions; you choose the one that becomes the concept | ✅ Phase 6 |
 | Independent critique and idea validation before you decide | ✅ Phase 6 |

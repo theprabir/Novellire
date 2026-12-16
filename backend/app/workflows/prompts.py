@@ -7,6 +7,7 @@ it; the workflow never parses a model answer into fragile structured data.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _BASE = (
@@ -384,13 +385,28 @@ def arcs_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def _planned_chapter_count(master_plot: str) -> int | None:
+    """How many chapters the master plot marks out, when it numbers them."""
+
+    numbers = [int(match) for match in re.findall(r"Chapter:\s*(\d+)", master_plot)]
+    return max(numbers) if numbers else None
+
+
 def chapters_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = [
         _bible_block(data),
         _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs"),
     ]
+    planned = _planned_chapter_count(str(data.get("master_plot") or ""))
+    count_line = (
+        f"The master plot plans {planned} chapters. Write exactly {planned} blocks, "
+        f"numbered 1 to {planned}, and do not stop early.\n\n"
+        if planned and planned > 1
+        else ""
+    )
     parts.append(
         "Task: write the chapter outlines for the whole novel, in chapter order. "
+        f"{count_line}"
         "For each chapter use exactly this format:\n\n"
         "## Chapter: <number>\n"
         "Title: <>\nPurpose: <>\nOpening: <>\nConflict: <>\nScenes: <>\n"

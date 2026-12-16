@@ -207,6 +207,61 @@ class SendMessageRequest(BaseModel):
 
     content: str = Field(min_length=1, max_length=20000)
     attachment_ids: list[str] = Field(default_factory=list)
+    role: str = Field(
+        default="chat",
+        max_length=40,
+        description="Writing task role whose configured model should answer.",
+    )
+    model_key: str | None = Field(
+        default=None,
+        max_length=700,
+        description="Imported model to use for this message, or the task default.",
+    )
+
+
+class MessageUpdateRequest(BaseModel):
+    """Body of ``PATCH /api/chat/conversations/{id}/messages/{message_id}``."""
+
+    content: str = Field(min_length=1, max_length=20000)
+    truncate_after: bool = Field(
+        default=False,
+        description="Remove later messages, for example before sending an edited message again.",
+    )
+
+
+class RegenerateRequest(BaseModel):
+    """Body of ``POST /api/chat/conversations/{id}/regenerate``."""
+
+    message_id: str | None = Field(
+        default=None,
+        description="The assistant message to write again; omit to answer the last user message.",
+    )
+    role: str = Field(default="chat", max_length=40)
+    model_key: str | None = Field(default=None, max_length=700)
+
+
+class StoryContextSummary(BaseModel):
+    """Compact approved Story Bible context shown beside the chat."""
+
+    title: str
+    overview_preview: str
+    character_names: list[str] = Field(default_factory=list)
+
+
+class ChapterContextSummary(BaseModel):
+    """The latest approved chapter, when there is one."""
+
+    chapter_number: int
+    title: str | None = None
+
+
+class ChatContextResponse(BaseModel):
+    """Response of ``GET /api/chat/context``."""
+
+    novel_name: str
+    story_bible: StoryContextSummary | None = None
+    latest_chapter: ChapterContextSummary | None = None
+    approved_chapter_count: int = 0
 
 
 class StopAnswerResponse(BaseModel):
@@ -216,6 +271,59 @@ class StopAnswerResponse(BaseModel):
 
 
 # -- model connections --------------------------------------------------------
+
+
+class ImportedModelSummary(BaseModel):
+    """One model imported and kept for a connection."""
+
+    model_id: str
+    display_name: str
+    description: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    category: str = "chat"
+    enabled: bool = True
+    available: bool = True
+    imported_at: str | None = None
+
+
+class ModelInfoSummary(BaseModel):
+    """Facts a provider returned about one discovered model."""
+
+    model_id: str
+    display_name: str
+    description: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    category: str = "chat"
+
+
+class DiscoveredModelSummary(ModelInfoSummary):
+    """One model offered by a provider, with its local import state."""
+
+    imported: bool = False
+    enabled: bool = False
+    available: bool = True
+
+
+class AvailableModelSummary(BaseModel):
+    """An imported, enabled, available model for the chat selector and task choices."""
+
+    key: str
+    provider_id: str
+    provider_name: str
+    provider_kind: str
+    model_id: str
+    display_name: str
+    description: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    category: str = "chat"
+    charges_money: bool = False
+    local: bool = False
 
 
 class ModelProfileSummary(BaseModel):
@@ -231,6 +339,10 @@ class ModelProfileSummary(BaseModel):
     max_output_tokens: int
     has_api_key: bool
     configured: bool
+    models: list[ImportedModelSummary] = Field(default_factory=list)
+    imported_model_count: int = 0
+    enabled_model_count: int = 0
+    last_synced_at: str | None = None
 
 
 class ModelRoleSummary(BaseModel):
@@ -271,12 +383,27 @@ class ModelSettingsResponse(BaseModel):
 
     providers: list[ModelProfileSummary] = Field(default_factory=list)
     active_provider_id: str | None = None
+    active_model_key: str | None = None
     free_only: bool = False
     daily_request_limit: int | None = None
     assignments: dict[str, str] = Field(default_factory=dict)
+    model_assignments: dict[str, str] = Field(default_factory=dict)
+    available_models: list[AvailableModelSummary] = Field(default_factory=list)
     roles: list[ModelRoleSummary] = Field(default_factory=list)
     presets: list[ProviderPresetSummary] = Field(default_factory=list)
     usage: UsageSummaryResponse
+
+
+class ModelImportRequest(BaseModel):
+    """One model to import, with metadata from discovery when available."""
+
+    model_id: str = Field(min_length=1, max_length=300)
+    display_name: str | None = Field(default=None, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    capabilities: list[str] = Field(default_factory=list)
+    context_window: int | None = Field(default=None, ge=1, le=10_000_000)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=10_000_000)
+    category: str | None = Field(default=None, max_length=30)
 
 
 class ProviderCreateRequest(BaseModel):
@@ -290,6 +417,44 @@ class ProviderCreateRequest(BaseModel):
     charges_money: bool | None = None
     temperature: float = Field(default=0.7, ge=0, le=2)
     max_output_tokens: int = Field(default=2048, ge=1, le=32000)
+    models: list[ModelImportRequest] = Field(default_factory=list)
+
+
+class DiscoverModelsRequest(BaseModel):
+    """Body of ``POST /api/models/discover`` for an unsaved connection."""
+
+    kind: str = Field(default="custom", max_length=40)
+    name: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=400)
+    charges_money: bool | None = None
+
+
+class ImportModelsRequest(BaseModel):
+    """Body of ``POST /api/models/providers/{id}/import``."""
+
+    models: list[ModelImportRequest] = Field(min_length=1)
+
+
+class ProviderModelUpdateRequest(BaseModel):
+    """Body of ``PATCH /api/models/providers/{id}/models``."""
+
+    model_id: str = Field(min_length=1, max_length=300)
+    enabled: bool
+
+
+class RemoveModelRequest(BaseModel):
+    """Body of ``POST /api/models/providers/{id}/models/remove``."""
+
+    model_id: str = Field(min_length=1, max_length=300)
+
+
+class ProviderDiscoveryResponse(BaseModel):
+    """Response of the discovery routes: live models offered by a service."""
+
+    reachable: bool = True
+    provider_id: str | None = None
+    models: list[DiscoveredModelSummary] = Field(default_factory=list)
 
 
 class ProviderUpdateRequest(BaseModel):
@@ -310,9 +475,11 @@ class RoutingUpdateRequest(BaseModel):
     """Body of ``PUT /api/models/routing``."""
 
     active_provider_id: str | None = None
+    active_model_key: str | None = None
     free_only: bool = False
     daily_request_limit: int | None = Field(default=None, ge=1, le=1000)
     assignments: dict[str, str | None] = Field(default_factory=dict)
+    model_assignments: dict[str, str | None] = Field(default_factory=dict)
 
 
 class ProviderTestResponse(BaseModel):

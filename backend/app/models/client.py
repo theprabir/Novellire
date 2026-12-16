@@ -8,6 +8,7 @@ every saved connection. Errors are written for the author, not for a developer.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -45,6 +46,30 @@ class StreamUsage:
         return self.prompt_tokens is not None or self.completion_tokens is not None
 
 
+@dataclass(frozen=True)
+class ModelInfo:
+    """What a provider told Novellire about one discovered model."""
+
+    model_id: str
+    display_name: str
+    description: str = ""
+    capabilities: tuple[str, ...] = ()
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    category: str = "chat"
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "model_id": self.model_id,
+            "display_name": self.display_name,
+            "description": self.description,
+            "capabilities": list(self.capabilities),
+            "context_window": self.context_window,
+            "max_output_tokens": self.max_output_tokens,
+            "category": self.category,
+        }
+
+
 def _headers(profile: Profile) -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
     if profile.api_key:
@@ -56,7 +81,24 @@ def _endpoint(profile: Profile, suffix: str) -> str:
     return f"{profile.base_url.rstrip('/')}/{suffix.lstrip('/')}"
 
 
-def _explain_status(code: int) -> ProviderError:
+#: Models that think before they answer. Novellire asks them to answer directly.
+_DIRECT_MODELS = ("qwen3", "deepseek-r1-distill-qwen3")
+
+
+def _direct_answer_fields(profile: Profile) -> dict[str, str]:
+    """Turn thinking off for models that support it, so answers come faster.
+
+    Ollama, and services that copy its OpenAI-compatible API, read the effort
+    "none" as "do not think". Models without thinking ignore the field.
+    """
+
+    name = profile.model.strip().lower()
+    if any(name.startswith(prefix) for prefix in _DIRECT_MODELS):
+        return {"reasoning_effort": "none"}
+    return {}
+
+
+def _explain_status(code: int, *, discovering: bool = False) -> ProviderError:
     if code in (401, 403):
         return ProviderError(
             "The AI service refused the key. Check the key in Settings.",
@@ -69,6 +111,12 @@ def _explain_status(code: int) -> ProviderError:
             details={"status": code},
         )
     if code == 404:
+        if discovering:
+            return ProviderError(
+                "The AI service did not offer a model list at that address. Check the address "
+                "(it usually ends with /v1) and try again.",
+                details={"status": code},
+            )
         return ProviderError(
             "The AI service does not offer that model. Check the model name in Settings.",
             details={"status": code},
@@ -95,6 +143,7 @@ async def stream_completion(
         "stream": True,
         "temperature": profile.temperature,
         "max_tokens": profile.max_output_tokens,
+        **_direct_answer_fields(profile),
     }
     timeout = httpx.Timeout(connect=10.0, read=READ_TIMEOUT_SECONDS, write=30.0, pool=10.0)
 
@@ -149,8 +198,8 @@ def _read_usage(event: Any, usage: StreamUsage) -> None:
         usage.completion_tokens = int(reported["completion_tokens"])
 
 
-async def list_models(profile: Profile) -> list[str]:
-    """Ask the service which models it offers (used by the Settings test)."""
+async def _fetch_model_payload(profile: Profile) -> Any:
+    """Ask a service for its model list and return the decoded JSON."""
 
     if not profile.base_url.strip():
         raise ProviderError("Set the connection address first.")
@@ -165,25 +214,273 @@ async def list_models(profile: Profile) -> list[str]:
         ) from exc
 
     if response.status_code != 200:
-        raise _explain_status(response.status_code)
+        raise _explain_status(response.status_code, discovering=True)
 
     try:
-        payload = response.json()
+        return response.json()
     except ValueError as exc:
         raise ProviderError("That address did not answer with a model list.") from exc
 
-    entries = payload.get("data") if isinstance(payload, dict) else None
+
+def _model_entries(payload: Any) -> list[Any]:
+    """Read the common model-list shapes used by compatible services."""
+
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in ("data", "models"):
+            entries = payload.get(key)
+            if isinstance(entries, list):
+                return entries
+    return []
+
+
+async def list_models(profile: Profile) -> list[str]:
+    """Ask the service which models it offers (used by the legacy test route)."""
+
+    entries = _model_entries(await _fetch_model_payload(profile))
     models: list[str] = []
-    for entry in entries or []:
+    for entry in entries:
         if isinstance(entry, dict) and entry.get("id"):
             models.append(str(entry["id"]))
     return sorted(models)
 
 
+_REASONING_PATTERN = re.compile(
+    r"(^|[/:_-])(o1|o3|o4|r1|qwq|thinking|reasoner|reasoning)([/:_-]|$)|reason|thinking",
+    re.IGNORECASE,
+)
+_CODE_PATTERN = re.compile(r"code|coder|codestral|devstral", re.IGNORECASE)
+_EMBEDDING_PATTERN = re.compile(r"embed|bge-|e5-|nomic-embed|text-embedding", re.IGNORECASE)
+_IMAGE_PATTERN = re.compile(
+    r"dall-e|gpt-image|stable-diffusion|sdxl|imagen|flux|image", re.IGNORECASE
+)
+_AUDIO_PATTERN = re.compile(
+    r"whisper|tts|text-to-speech|speech|audio|transcrib|voice", re.IGNORECASE
+)
+_VISION_PATTERN = re.compile(r"vision|[-_]vl\b|llava|pixtral|gemma3", re.IGNORECASE)
+
+
+def _first_int(entry: dict[str, Any], keys: tuple[str, ...]) -> int | None:
+    for key in keys:
+        value = entry.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and value > 0:
+            return int(value)
+        if isinstance(value, str) and value.strip().isdigit():
+            number = int(value.strip())
+            if number > 0:
+                return number
+    return None
+
+
+def _nested_dict(entry: dict[str, Any], key: str) -> dict[str, Any]:
+    value = entry.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _modalities(entry: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
+    for container in (entry, _nested_dict(entry, "architecture"), _nested_dict(entry, "metadata")):
+        for key in ("input_modalities", "output_modalities", "modalities"):
+            value = container.get(key)
+            if isinstance(value, list):
+                for item in value:
+                    if isinstance(item, str):
+                        found.add(item.strip().lower())
+            elif isinstance(value, dict):
+                for name, enabled in value.items():
+                    if enabled and isinstance(name, str):
+                        found.add(name.strip().lower())
+            elif isinstance(value, str):
+                found.add(value.strip().lower())
+    return found
+
+
+def _raw_capabilities(entry: dict[str, Any]) -> tuple[set[str], bool]:
+    tags: set[str] = set()
+    explicit = entry.get("capabilities")
+    if isinstance(explicit, dict):
+        for name, enabled in explicit.items():
+            if enabled and isinstance(name, str):
+                tags.add(name.strip().lower())
+    elif isinstance(explicit, list):
+        for item in explicit:
+            if isinstance(item, str):
+                tags.add(item.strip().lower())
+    supported = entry.get("supported_parameters")
+    if isinstance(supported, list):
+        for item in supported:
+            if isinstance(item, str):
+                tags.add(item.strip().lower())
+    free = False
+    pricing = entry.get("pricing")
+    if isinstance(pricing, dict):
+        prompt_price = str(pricing.get("prompt", "")).strip()
+        completion_price = str(pricing.get("completion", "")).strip()
+        if prompt_price in {"0", "0.0", "0.00"} and completion_price in {
+            "0",
+            "0.0",
+            "0.00",
+        }:
+            free = True
+    return tags, free
+
+
+def _normalise_model_id(profile: Profile, value: str) -> str:
+    model_id = value.strip()[:300]
+    if profile.kind == "gemini" and model_id.startswith("models/"):
+        model_id = model_id[len("models/") :]
+    return model_id
+
+
+def _model_info(profile: Profile, raw: Any) -> ModelInfo | None:
+    if isinstance(raw, str):
+        entry: dict[str, Any] = {"id": raw}
+    elif isinstance(raw, dict):
+        entry = raw
+    else:
+        return None
+    identifier = entry.get("id") or entry.get("name") or entry.get("model")
+    if not isinstance(identifier, str) or not identifier.strip():
+        return None
+    model_id = _normalise_model_id(profile, identifier)
+    if not model_id:
+        return None
+
+    lower = model_id.lower()
+    type_value = str(entry.get("type") or entry.get("model_type") or "").lower()
+    raw_tags, free = _raw_capabilities(entry)
+    modalities = _modalities(entry)
+    combined = " ".join(sorted(raw_tags)) + " " + " ".join(sorted(modalities))
+    hint = lower + " " + type_value + " " + combined
+
+    category = "chat"
+    if "embed" in type_value or _EMBEDDING_PATTERN.search(lower) or "embedding" in raw_tags:
+        category = "embedding"
+    elif (
+        _IMAGE_PATTERN.search(lower)
+        or "image" in type_value
+        or ("image" in raw_tags and "chat" not in raw_tags)
+    ):
+        category = "image"
+    elif _AUDIO_PATTERN.search(lower) or "audio" in type_value:
+        category = "audio"
+    elif _REASONING_PATTERN.search(hint) or any(
+        tag in raw_tags for tag in ("reasoning", "thinking", "include_reasoning")
+    ):
+        category = "reasoning"
+    elif _CODE_PATTERN.search(lower):
+        category = "code"
+
+    capabilities: list[str] = []
+
+    def add(tag: str) -> None:
+        if tag not in capabilities and len(capabilities) < 10:
+            capabilities.append(tag)
+
+    if category in {"chat", "reasoning", "code"}:
+        add("chat")
+    if category != "chat":
+        add(category)
+    if category == "reasoning":
+        add("reasoning")
+    if category == "code":
+        add("code")
+    if (
+        "vision" in raw_tags
+        or "image" in modalities
+        or "vision" in combined
+        or _VISION_PATTERN.search(lower)
+    ) and category not in {"embedding", "image", "audio"}:
+        add("vision")
+    if (
+        any(tag in raw_tags for tag in ("tools", "tool_use", "function_calling", "functions"))
+        or "tools" in combined
+        or bool(entry.get("tool_support"))
+    ) and category not in {"embedding", "image", "audio"}:
+        add("tools")
+    if free:
+        add("free")
+
+    description_value = entry.get("description")
+    description = ""
+    if isinstance(description_value, str):
+        cleaned = description_value.strip()
+        if cleaned:
+            description = cleaned[:1200] + ("…" if len(cleaned) > 1200 else "")
+
+    name_value = entry.get("display_name") or entry.get("displayName") or entry.get("name")
+    display_name = model_id
+    if isinstance(name_value, str) and name_value.strip():
+        candidate = " ".join(name_value.split())[:160]
+        # OpenRouter uses "vendor/model" as name; prefer the readable path.
+        display_name = candidate
+
+    top_provider = _nested_dict(entry, "top_provider")
+    context_window = _first_int(
+        entry,
+        (
+            "context_length",
+            "context_window",
+            "max_context_tokens",
+            "max_context_length",
+            "max_position_embeddings",
+            "inputTokenLimit",
+        ),
+    ) or _first_int(top_provider, ("context_length", "context_window")) or _first_int(
+        _nested_dict(entry, "model_info"), ("context_length", "n_ctx_train")
+    )
+    max_output_tokens = _first_int(
+        entry,
+        ("max_completion_tokens", "max_output_tokens", "max_tokens", "outputTokenLimit"),
+    ) or _first_int(top_provider, ("max_completion_tokens", "max_output_tokens"))
+
+    return ModelInfo(
+        model_id=model_id,
+        display_name=display_name,
+        description=description,
+        capabilities=tuple(capabilities),
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+        category=category,
+    )
+
+
+async def discover_models(profile: Profile) -> list[ModelInfo]:
+    """Fetch and describe every model a service offers.
+
+    Different compatible services return different fields. Missing details are
+    left empty; Novellire never invents a context window or capability.
+    """
+
+    entries = _model_entries(await _fetch_model_payload(profile))
+    seen: set[str] = set()
+    models: list[ModelInfo] = []
+    for raw in entries:
+        info = _model_info(profile, raw)
+        if info is None or info.model_id in seen:
+            continue
+        seen.add(info.model_id)
+        models.append(info)
+    category_order = ("chat", "reasoning", "code", "embedding", "image", "audio", "other")
+    models.sort(
+        key=lambda item: (
+            category_order.index(item.category) if item.category in category_order else 99,
+            item.display_name.lower(),
+            item.model_id,
+        )
+    )
+    return models
+
+
 __all__ = [
     "READ_TIMEOUT_SECONDS",
+    "ModelInfo",
     "ProviderError",
     "StreamUsage",
+    "discover_models",
     "list_models",
     "stream_completion",
 ]

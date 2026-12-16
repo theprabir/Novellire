@@ -131,11 +131,12 @@ const REQUEST_TIMEOUT_MS = 10_000;
 interface RequestOptions {
   method?: string;
   body?: unknown;
+  timeoutMs?: number;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const hasBody = options.body !== undefined;
 
   let response: Response;
@@ -334,6 +335,29 @@ export interface ConversationDetail {
   messages: ChatMessage[];
 }
 
+export interface StoryContextSummary {
+  title: string;
+  overview_preview: string;
+  character_names: string[];
+}
+
+export interface ChapterContextSummary {
+  chapter_number: number;
+  title: string | null;
+}
+
+export interface ChatContext {
+  novel_name: string;
+  story_bible: StoryContextSummary | null;
+  latest_chapter: ChapterContextSummary | null;
+  approved_chapter_count: number;
+}
+
+export interface ChatStreamOptions {
+  role?: string;
+  modelKey?: string | null;
+}
+
 export type ChatEvent =
   | { type: "user"; message: ChatMessage }
   | { type: "delta"; text: string }
@@ -406,44 +430,11 @@ export async function uploadAttachment(
   return payload as AttachmentSummary;
 }
 
-/**
- * Send a message and read the assistant answer as it arrives.
- *
- * The backend answers with server-sent events: one event per saved message,
- * one per piece of text, and one when the answer is complete.
- */
-export async function* streamAssistantReply(
-  conversationId: string,
-  content: string,
-  attachmentIds: string[],
+/** Read the server-sent chat events and keep partial text on an interruption. */
+async function* readChatEvents(
+  response: Response,
   signal?: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
-  let response: Response;
-  try {
-    response = await fetch(
-      `${API_BASE}/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
-      {
-        method: "POST",
-        headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
-        body: JSON.stringify({ content, attachment_ids: attachmentIds }),
-        signal,
-      },
-    );
-  } catch (error) {
-    if (signal?.aborted) return;
-    void error;
-    throw new ApiProblem(
-      "Cannot reach Novellire. Check that it is still running in the terminal.",
-      "network_error",
-    );
-  }
-
-  if (!response.ok) {
-    const payload: unknown = await response.json().catch(() => null);
-    const problem = extractErrorMessage(payload);
-    throw new ApiProblem(problem.message, problem.code, response.status);
-  }
-
   const reader = response.body?.getReader();
   if (!reader) {
     throw new ApiProblem("Novellire sent a response that could not be read.", "invalid_response");
@@ -453,9 +444,20 @@ export async function* streamAssistantReply(
   let buffer = "";
 
   while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch {
+      if (signal?.aborted) return;
+      yield {
+        type: "error",
+        message:
+          "The connection to Novellire was interrupted. The text so far is kept where possible.",
+      };
+      return;
+    }
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
 
     let boundary = buffer.indexOf("\n\n");
     while (boundary !== -1) {
@@ -496,6 +498,107 @@ export async function* streamAssistantReply(
   }
 }
 
+async function postChatStream(
+  path: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch {
+    if (signal?.aborted) {
+      return new Response(null, { status: 499 });
+    }
+    throw new ApiProblem(
+      "Cannot reach Novellire. Check that it is still running in the terminal.",
+      "network_error",
+    );
+  }
+
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const problem = extractErrorMessage(payload);
+    throw new ApiProblem(problem.message, problem.code, response.status);
+  }
+  return response;
+}
+
+/**
+ * Send a message and read the assistant answer as it arrives.
+ *
+ * The backend answers with server-sent events: one event per saved message,
+ * one per piece of text, and one when the answer is complete. The optional
+ * fifth argument carries the writing task role and the chosen imported model.
+ */
+export async function* streamAssistantReply(
+  conversationId: string,
+  content: string,
+  attachmentIds: string[],
+  signal?: AbortSignal,
+  options?: ChatStreamOptions,
+): AsyncGenerator<ChatEvent> {
+  const body: Record<string, unknown> = { content, attachment_ids: attachmentIds };
+  if (options?.role && options.role !== "chat") body["role"] = options.role;
+  if (options?.modelKey) body["model_key"] = options.modelKey;
+
+  const response = await postChatStream(
+    `/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+    body,
+    signal,
+  );
+  if (response.status === 499) return;
+  yield* readChatEvents(response, signal);
+}
+
+/** Ask the model to write the latest answer again, or answer the last user message. */
+export async function* streamRegenerateReply(
+  conversationId: string,
+  messageId: string | null,
+  signal?: AbortSignal,
+  options?: ChatStreamOptions,
+): AsyncGenerator<ChatEvent> {
+  const body: Record<string, unknown> = { message_id: messageId };
+  if (options?.role && options.role !== "chat") body["role"] = options.role;
+  if (options?.modelKey) body["model_key"] = options.modelKey;
+
+  const response = await postChatStream(
+    `/chat/conversations/${encodeURIComponent(conversationId)}/regenerate`,
+    body,
+    signal,
+  );
+  if (response.status === 499) return;
+  yield* readChatEvents(response, signal);
+}
+
+export function updateMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+  truncateAfter = false,
+): Promise<ChatMessage> {
+  return request<ChatMessage>(
+    `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "PATCH", body: { content, truncate_after: truncateAfter } },
+  );
+}
+
+export function deleteMessage(conversationId: string, messageId: string): Promise<void> {
+  return requestEmpty(
+    `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function fetchChatContext(): Promise<ChatContext> {
+  return request<ChatContext>("/chat/context");
+}
+
 /** Ask the backend to stop the answer that is running in this conversation. */
 export function stopAnswer(conversationId: string): Promise<{ stopping: boolean }> {
   return request<{ stopping: boolean }>(
@@ -505,6 +608,19 @@ export function stopAnswer(conversationId: string): Promise<{ stopping: boolean 
 }
 
 // -- model connections --------------------------------------------------------
+
+export interface ImportedModelSummary {
+  model_id: string;
+  display_name: string;
+  description: string;
+  capabilities: string[];
+  context_window: number | null;
+  max_output_tokens: number | null;
+  category: string;
+  enabled: boolean;
+  available: boolean;
+  imported_at: string | null;
+}
 
 export interface ModelProfile {
   provider_id: string;
@@ -517,6 +633,55 @@ export interface ModelProfile {
   max_output_tokens: number;
   has_api_key: boolean;
   configured: boolean;
+  models?: ImportedModelSummary[];
+  imported_model_count?: number;
+  enabled_model_count?: number;
+  last_synced_at?: string | null;
+}
+
+export interface DiscoveredModel {
+  model_id: string;
+  display_name: string;
+  description: string;
+  capabilities: string[];
+  context_window: number | null;
+  max_output_tokens: number | null;
+  category: string;
+  imported: boolean;
+  enabled: boolean;
+  available: boolean;
+}
+
+export interface AvailableModel {
+  key: string;
+  provider_id: string;
+  provider_name: string;
+  provider_kind: string;
+  model_id: string;
+  display_name: string;
+  description: string;
+  capabilities: string[];
+  context_window: number | null;
+  max_output_tokens: number | null;
+  category: string;
+  charges_money: boolean;
+  local: boolean;
+}
+
+export interface ModelImportInput {
+  model_id: string;
+  display_name?: string | null;
+  description?: string | null;
+  capabilities?: string[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  category?: string | null;
+}
+
+export interface ProviderDiscovery {
+  reachable: boolean;
+  provider_id?: string | null;
+  models: DiscoveredModel[];
 }
 
 export interface ModelRole {
@@ -547,9 +712,12 @@ export interface UsageSummary {
 export interface ModelSettings {
   providers: ModelProfile[];
   active_provider_id: string | null;
+  active_model_key?: string | null;
   free_only: boolean;
   daily_request_limit: number | null;
   assignments: Record<string, string>;
+  model_assignments?: Record<string, string>;
+  available_models?: AvailableModel[];
   roles: ModelRole[];
   presets: ProviderPreset[];
   usage: UsageSummary;
@@ -564,6 +732,15 @@ export interface ProviderInput {
   charges_money?: boolean;
   temperature?: number;
   max_output_tokens?: number;
+  models?: ModelImportInput[];
+}
+
+export interface DiscoverModelsInput {
+  kind: string;
+  name?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+  charges_money?: boolean;
 }
 
 export interface ProviderUpdateInput {
@@ -578,9 +755,11 @@ export interface ProviderUpdateInput {
 
 export interface RoutingInput {
   active_provider_id: string | null;
+  active_model_key?: string | null;
   free_only: boolean;
   daily_request_limit: number | null;
   assignments: Record<string, string | null>;
+  model_assignments?: Record<string, string | null>;
 }
 
 export function fetchModels(): Promise<ModelSettings> {
@@ -611,6 +790,52 @@ export function testProvider(providerId: string): Promise<{ reachable: boolean; 
   return request<{ reachable: boolean; models: string[] }>(
     `/models/providers/${encodeURIComponent(providerId)}/test`,
     { method: "POST" },
+  );
+}
+
+export function discoverModels(input: DiscoverModelsInput): Promise<ProviderDiscovery> {
+  return request<ProviderDiscovery>("/models/discover", {
+    method: "POST",
+    body: input,
+    timeoutMs: 30_000,
+  });
+}
+
+export function discoverProviderModels(providerId: string): Promise<ProviderDiscovery> {
+  return request<ProviderDiscovery>(
+    `/models/providers/${encodeURIComponent(providerId)}/discover`,
+    { method: "POST", timeoutMs: 30_000 },
+  );
+}
+
+export function importProviderModels(
+  providerId: string,
+  models: ModelImportInput[],
+): Promise<ModelSettings> {
+  return request<ModelSettings>(
+    `/models/providers/${encodeURIComponent(providerId)}/import`,
+    { method: "POST", body: { models } },
+  );
+}
+
+export function toggleProviderModel(
+  providerId: string,
+  modelId: string,
+  enabled: boolean,
+): Promise<ModelSettings> {
+  return request<ModelSettings>(
+    `/models/providers/${encodeURIComponent(providerId)}/models`,
+    { method: "PATCH", body: { model_id: modelId, enabled } },
+  );
+}
+
+export function removeProviderModel(
+  providerId: string,
+  modelId: string,
+): Promise<ModelSettings> {
+  return request<ModelSettings>(
+    `/models/providers/${encodeURIComponent(providerId)}/models/remove`,
+    { method: "POST", body: { model_id: modelId } },
   );
 }
 

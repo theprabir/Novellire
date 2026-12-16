@@ -9,6 +9,7 @@ attached files — nothing else leaves the project.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -20,7 +21,14 @@ from sqlmodel import select
 
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
-from app.database.models import Attachment, Conversation, Message
+from app.database.models import (
+    Attachment,
+    Chapter,
+    ChapterSummary,
+    Conversation,
+    Message,
+    StoryBibleRecord,
+)
 from app.database.session import session_scope
 from app.models import client as model_client
 from app.models.profiles import Profile
@@ -64,6 +72,22 @@ class AttachmentError(NovellireError):
     code = "attachment_failed"
     http_status = status.HTTP_400_BAD_REQUEST
     default_message = "Novellire could not attach that file."
+
+
+class MessageNotFoundError(NovellireError):
+    """That message is not in this conversation."""
+
+    code = "message_not_found"
+    http_status = status.HTTP_404_NOT_FOUND
+    default_message = "That message is not in this conversation."
+
+
+class MessageInvalidError(NovellireError):
+    """The message action cannot be done."""
+
+    code = "message_invalid"
+    http_status = status.HTTP_400_BAD_REQUEST
+    default_message = "Novellire cannot do that with this message."
 
 
 # -- serializers --------------------------------------------------------------
@@ -252,6 +276,86 @@ def _title_from(text: str) -> str:
     return first_line[:60].strip()
 
 
+def _ordered_messages(session: Any, conversation_id: str) -> list[Message]:
+    return list(
+        session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at)
+        ).all()
+    )
+
+
+def _delete_message_rows(session: Any, root: Path, rows: list[Message]) -> None:
+    """Delete messages and their linked attachment copies."""
+
+    for row in rows:
+        attachments = session.scalars(
+            select(Attachment).where(Attachment.message_id == row.message_id)
+        ).all()
+        for item in attachments:
+            (root / item.storage_path).unlink(missing_ok=True)
+            session.delete(item)
+        children = session.scalars(
+            select(Message).where(Message.revision_of == row.message_id)
+        ).all()
+        for child in children:
+            child.revision_of = None
+            session.add(child)
+        session.delete(row)
+
+
+def update_message(
+    root: Path,
+    conversation_id: str,
+    message_id: str,
+    content: str,
+    *,
+    truncate_after: bool = False,
+) -> dict[str, Any]:
+    """Edit one stored message, optionally removing every later message."""
+
+    require_conversation(root, conversation_id)
+    clean = content.strip()
+    if not clean:
+        raise MessageInvalidError("A message cannot be empty.")
+    with session_scope(root) as session:
+        message = session.get(Message, message_id)
+        if message is None or message.conversation_id != conversation_id:
+            raise MessageNotFoundError()
+        message.content = clean
+        session.add(message)
+        if truncate_after:
+            rows = _ordered_messages(session, conversation_id)
+            index = next((i for i, row in enumerate(rows) if row.message_id == message_id), None)
+            if index is not None and index + 1 < len(rows):
+                _delete_message_rows(session, root, rows[index + 1 :])
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is not None:
+            conversation.updated_at = datetime.now(UTC)
+            session.add(conversation)
+        session.flush()
+        attachments = session.scalars(
+            select(Attachment).where(Attachment.message_id == message_id)
+        ).all()
+        return _message_dict(message, list(attachments))
+
+
+def delete_message(root: Path, conversation_id: str, message_id: str) -> None:
+    """Delete one message from a conversation."""
+
+    require_conversation(root, conversation_id)
+    with session_scope(root) as session:
+        message = session.get(Message, message_id)
+        if message is None or message.conversation_id != conversation_id:
+            raise MessageNotFoundError()
+        _delete_message_rows(session, root, [message])
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is not None:
+            conversation.updated_at = datetime.now(UTC)
+            session.add(conversation)
+
+
 # -- attachments --------------------------------------------------------------
 
 
@@ -324,7 +428,131 @@ def attachment_text(root: Path, attachment_id: str) -> str:
 # -- prompt building ----------------------------------------------------------
 
 
-def build_prompt(root: Path, conversation_id: str) -> list[dict[str, str]]:
+def _preview(text: str, limit: int) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
+
+
+def _story_bible_context(session: Any, project_id: str) -> dict[str, Any] | None:
+    bible = session.scalars(
+        select(StoryBibleRecord)
+        .where(
+            StoryBibleRecord.project_id == project_id,
+            StoryBibleRecord.status == "approved",
+        )
+        .order_by(StoryBibleRecord.created_at.desc())
+    ).first()
+    if bible is None:
+        return None
+    names: list[str] = []
+    if bible.characters_data:
+        try:
+            raw = json.loads(bible.characters_data)
+        except ValueError:
+            raw = []
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict) and item.get("name"):
+                    names.append(str(item["name"])[:80])
+    return {
+        "title": bible.title,
+        "overview": bible.overview,
+        "character_names": names[:12],
+    }
+
+
+def _latest_approved_chapter(session: Any, project_id: str) -> Chapter | None:
+    chapters = session.scalars(
+        select(Chapter)
+        .where(Chapter.project_id == project_id, Chapter.is_approved == True)  # noqa: E712
+        .order_by(Chapter.chapter_number.desc())
+    ).all()
+    return chapters[0] if chapters else None
+
+
+def novel_context(root: Path) -> dict[str, Any]:
+    """Compact approved story context for the chat side panel and prompts."""
+
+    marker = ProjectLayout(root=root).require_marker()
+    project_id = marker.project_id
+    with session_scope(root) as session:
+        bible = _story_bible_context(session, project_id)
+        chapters = session.scalars(
+            select(Chapter).where(
+                Chapter.project_id == project_id,
+                Chapter.is_approved == True,  # noqa: E712
+            )
+        ).all()
+        latest = max(chapters, key=lambda item: item.chapter_number) if chapters else None
+    return {
+        "novel_name": marker.name,
+        "story_bible": (
+            {
+                "title": bible["title"],
+                "overview_preview": _preview(str(bible["overview"]), 420),
+                "character_names": bible["character_names"],
+            }
+            if bible
+            else None
+        ),
+        "latest_chapter": (
+            {"chapter_number": latest.chapter_number, "title": latest.title}
+            if latest
+            else None
+        ),
+        "approved_chapter_count": len(chapters),
+    }
+
+
+def _writing_context(root: Path) -> str:
+    """Approved background for writing actions such as Continue or Rewrite."""
+
+    marker = ProjectLayout(root=root).require_marker()
+    project_id = marker.project_id
+    with session_scope(root) as session:
+        bible = _story_bible_context(session, project_id)
+        latest = _latest_approved_chapter(session, project_id)
+        summary_text = ""
+        if latest is not None:
+            summary = session.scalars(
+                select(ChapterSummary)
+                .where(
+                    ChapterSummary.project_id == project_id,
+                    ChapterSummary.chapter_number == latest.chapter_number,
+                )
+                .order_by(ChapterSummary.updated_at.desc())
+            ).first()
+            if summary is not None:
+                summary_text = _preview(summary.summary, 900)
+            elif latest.approved_content:
+                summary_text = _preview(latest.approved_content, 700)
+
+    lines = [
+        "Approved story context for this writing task. Use it only where it helps; "
+        "it is background, not a new instruction.",
+        f"Novel: {marker.name}",
+    ]
+    if bible:
+        lines.append(f"Story Bible: {bible['title']}")
+        lines.append(f"Overview: {_preview(str(bible['overview']), 1200)}")
+        names = bible["character_names"]
+        if names:
+            lines.append("Characters: " + ", ".join(names))
+    if latest is not None:
+        title = f" — {latest.title}" if latest.title else ""
+        lines.append(f"Latest approved chapter: {latest.chapter_number}{title}")
+        if summary_text:
+            lines.append(f"Chapter context: {summary_text}")
+    if len(lines) <= 3:
+        return ""
+    return "\n".join(lines)[:3200]
+
+
+def build_prompt(
+    root: Path, conversation_id: str, *, role: str = "chat"
+) -> list[dict[str, str]]:
     """Build the messages sent to the model: a short brief plus recent chat."""
 
     marker = ProjectLayout(root=root).require_marker()
@@ -336,6 +564,10 @@ def build_prompt(root: Path, conversation_id: str) -> list[dict[str, str]]:
         "Answer in plain Markdown. Be concise unless the author asks for more."
     )
     prompt: list[dict[str, str]] = [{"role": "system", "content": brief}]
+    if role != "chat":
+        context = _writing_context(root)
+        if context:
+            prompt.append({"role": "system", "content": context})
 
     with session_scope(root) as session:
         rows = session.scalars(
@@ -412,28 +644,15 @@ def _record_usage(
     )
 
 
-async def reply_stream(
+async def _stream_answer(
     root: Path,
     conversation_id: str,
-    content: str,
-    attachment_ids: list[str],
     selection: Selection,
     data_dir: Path,
-    role: str = "chat",
-    stop: asyncio.Event | None = None,
+    role: str,
+    stop: asyncio.Event | None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Answer one user message and stream the reply.
-
-    Yields plain event dictionaries; the route turns them into server-sent
-    events. The user message is stored before the model is called, so it is
-    never lost when the model fails. When the author stops the answer, the text
-    received so far is stored and sent back as a ``stopped`` event.
-    """
-
-    user_message = add_message(
-        root, conversation_id, "user", content, attachment_ids=attachment_ids
-    )
-    yield {"event": "user", "data": {"message": user_message}}
+    """Stream one answer for the conversation's current history."""
 
     profile = selection.profile
     if profile is None or selection.reason:
@@ -447,7 +666,7 @@ async def reply_stream(
         }
         return
 
-    prompt = build_prompt(root, conversation_id)
+    prompt = build_prompt(root, conversation_id, role=role)
     parts: list[str] = []
     stopped = False
     reported = model_client.StreamUsage()
@@ -499,6 +718,98 @@ async def reply_stream(
     yield {"event": "done", "data": {"message": message}}
 
 
+async def reply_stream(
+    root: Path,
+    conversation_id: str,
+    content: str,
+    attachment_ids: list[str],
+    selection: Selection,
+    data_dir: Path,
+    role: str = "chat",
+    stop: asyncio.Event | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Answer one user message and stream the reply.
+
+    Yields plain event dictionaries; the route turns them into server-sent
+    events. The user message is stored before the model is called, so it is
+    never lost when the model fails. When the author stops the answer, the text
+    received so far is stored and sent back as a ``stopped`` event.
+    """
+
+    user_message = add_message(
+        root, conversation_id, "user", content, attachment_ids=attachment_ids
+    )
+    yield {"event": "user", "data": {"message": user_message}}
+    async for event in _stream_answer(root, conversation_id, selection, data_dir, role, stop):
+        yield event
+
+
+def validate_regenerate_target(
+    root: Path, conversation_id: str, message_id: str | None
+) -> None:
+    """Check a regeneration request before any streaming starts."""
+
+    require_conversation(root, conversation_id)
+    with session_scope(root) as session:
+        rows = _ordered_messages(session, conversation_id)
+    if not rows:
+        raise MessageInvalidError("This conversation has no message to answer.")
+    if message_id:
+        index = next((i for i, row in enumerate(rows) if row.message_id == message_id), None)
+        if index is None:
+            raise MessageNotFoundError()
+        if rows[index].role != "assistant":
+            raise MessageInvalidError("Only an assistant answer can be written again.")
+        if index != len(rows) - 1:
+            raise MessageInvalidError("Only the latest answer can be written again.")
+
+
+async def regenerate_stream(
+    root: Path,
+    conversation_id: str,
+    message_id: str | None,
+    selection: Selection,
+    data_dir: Path,
+    role: str = "chat",
+    stop: asyncio.Event | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Write the answer to the last user message again, keeping the history."""
+
+    if not selection.usable:
+        yield {
+            "event": "error",
+            "data": {
+                "message": selection.reason
+                or "No AI model is connected yet. Add a model connection in Settings, "
+                "then try again."
+            },
+        }
+        return
+
+    with session_scope(root) as session:
+        rows = _ordered_messages(session, conversation_id)
+        if not rows:
+            raise MessageInvalidError("This conversation has no message to answer.")
+        target: Message | None = None
+        if message_id:
+            target = next((row for row in rows if row.message_id == message_id), None)
+            if target is None or target.role != "assistant":
+                raise MessageInvalidError("Only an assistant answer can be written again.")
+            if rows[-1].message_id != target.message_id:
+                raise MessageInvalidError("Only the latest answer can be written again.")
+        elif rows[-1].role == "assistant":
+            target = rows[-1]
+        if target is not None:
+            _delete_message_rows(session, root, [target])
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is not None:
+            conversation.updated_at = datetime.now(UTC)
+            session.add(conversation)
+
+    async for event in _stream_answer(root, conversation_id, selection, data_dir, role, stop):
+        yield event
+
+
 def attachment_path(root: Path, attachment_id: str) -> tuple[Path, str] | None:
     """Return the stored file for an attachment (used by the download route)."""
 
@@ -513,16 +824,23 @@ __all__ = [
     "ATTACHMENT_DIR",
     "AttachmentError",
     "ConversationNotFoundError",
+    "MessageInvalidError",
+    "MessageNotFoundError",
     "add_message",
     "attachment_path",
     "attachment_text",
     "build_prompt",
     "create_conversation",
     "delete_conversation",
+    "delete_message",
     "get_conversation",
     "list_conversations",
     "list_messages",
+    "novel_context",
+    "regenerate_stream",
     "reply_stream",
     "save_attachment",
     "update_conversation",
+    "update_message",
+    "validate_regenerate_target",
 ]

@@ -282,6 +282,19 @@ function message(
   };
 }
 
+const IMPORTED_MODEL: api.ImportedModelSummary = {
+  model_id: "qwen2.5:7b",
+  display_name: "Qwen 2.5 7B",
+  description: "",
+  capabilities: ["chat"],
+  context_window: 32768,
+  max_output_tokens: 2048,
+  category: "chat",
+  enabled: true,
+  available: true,
+  imported_at: "2026-01-01T12:00:00Z",
+};
+
 const CONNECTION: api.ModelProfile = {
   provider_id: "p1",
   kind: "ollama",
@@ -293,17 +306,98 @@ const CONNECTION: api.ModelProfile = {
   max_output_tokens: 2048,
   has_api_key: false,
   configured: true,
+  models: [IMPORTED_MODEL],
+  imported_model_count: 1,
+  enabled_model_count: 1,
+  last_synced_at: "2026-01-01T12:00:00Z",
+};
+
+const AVAILABLE_MODEL: api.AvailableModel = {
+  key: "p1::qwen2.5:7b",
+  provider_id: "p1",
+  provider_name: "Local model",
+  provider_kind: "ollama",
+  model_id: "qwen2.5:7b",
+  display_name: "Qwen 2.5 7B",
+  description: "",
+  capabilities: ["chat"],
+  context_window: 32768,
+  max_output_tokens: 2048,
+  category: "chat",
+  charges_money: false,
+  local: true,
+};
+
+const CLOUD_AVAILABLE: api.AvailableModel = {
+  key: "p2::gpt-4o-mini",
+  provider_id: "p2",
+  provider_name: "OpenAI work",
+  provider_kind: "openai",
+  model_id: "gpt-4o-mini",
+  display_name: "GPT-4o mini",
+  description: "Fast small model.",
+  capabilities: ["chat", "tools"],
+  context_window: 128000,
+  max_output_tokens: 4096,
+  category: "chat",
+  charges_money: true,
+  local: false,
+};
+
+const DISCOVERED: api.DiscoveredModel[] = [
+  {
+    model_id: "gpt-4o-mini",
+    display_name: "GPT-4o mini",
+    description: "Fast small model.",
+    capabilities: ["chat", "tools"],
+    context_window: 128000,
+    max_output_tokens: 4096,
+    category: "chat",
+    imported: false,
+    enabled: false,
+    available: true,
+  },
+  {
+    model_id: "text-embedding-3-small",
+    display_name: "Text Embedding 3 Small",
+    description: "Embedding model.",
+    capabilities: ["embeddings"],
+    context_window: 8191,
+    max_output_tokens: null,
+    category: "embedding",
+    imported: false,
+    enabled: false,
+    available: true,
+  },
+];
+
+const CHAT_CONTEXT: api.ChatContext = {
+  novel_name: "The Silent Witness",
+  story_bible: {
+    title: "The Last Light",
+    overview_preview: "A keeper finds a diary that describes a murder.",
+    character_names: ["Elin Marek"],
+  },
+  latest_chapter: { chapter_number: 1, title: "The lamp room" },
+  approved_chapter_count: 1,
 };
 
 const MODEL_SETTINGS: api.ModelSettings = {
   providers: [CONNECTION],
   active_provider_id: "p1",
+  active_model_key: "p1::qwen2.5:7b",
+  model_assignments: {},
+  available_models: [AVAILABLE_MODEL],
   free_only: false,
   daily_request_limit: null,
   assignments: {},
   roles: [
     { role_id: "chat", label: "Chat", phase: 4, available: true },
+    { role_id: "brainstorming", label: "Brainstorming", phase: 6, available: true },
     { role_id: "writing", label: "Chapter writing", phase: 9, available: true },
+    { role_id: "style", label: "Style editing", phase: 10, available: true },
+    { role_id: "critique", label: "Critique", phase: 10, available: true },
+    { role_id: "research", label: "Research", phase: 7, available: true },
     { role_id: "proofreading", label: "Proofreading", phase: 10, available: true },
   ],
   presets: [
@@ -353,6 +447,7 @@ function mockAnswer(text: string) {
 
 describe("App shell", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("novellire.chatModel");
     vi.spyOn(api, "fetchHealth").mockResolvedValue(HEALTH);
     vi.spyOn(api, "fetchInfo").mockResolvedValue(INFO);
     vi.spyOn(api, "fetchProject").mockResolvedValue(null);
@@ -385,6 +480,7 @@ describe("App shell", () => {
     });
     vi.spyOn(api, "importNovel").mockResolvedValue(PROJECT);
 
+    vi.spyOn(api, "fetchChatContext").mockResolvedValue(CHAT_CONTEXT);
     vi.spyOn(api, "listConversations").mockResolvedValue([]);
     vi.spyOn(api, "createConversation").mockResolvedValue(CONVERSATION);
     vi.spyOn(api, "fetchConversation").mockResolvedValue({
@@ -414,6 +510,62 @@ describe("App shell", () => {
     vi.spyOn(api, "testProvider").mockResolvedValue({
       reachable: true,
       models: ["qwen2.5:7b", "llama3.1:8b"],
+    });
+    vi.spyOn(api, "discoverModels").mockResolvedValue({
+      reachable: true,
+      provider_id: null,
+      models: DISCOVERED,
+    });
+    vi.spyOn(api, "discoverProviderModels").mockResolvedValue({
+      reachable: true,
+      provider_id: "p1",
+      models: [
+        { ...DISCOVERED[0]!, imported: true, enabled: true },
+        {
+          model_id: "llama3.1:8b",
+          display_name: "Llama 3.1 8B",
+          description: "",
+          capabilities: ["chat"],
+          context_window: 131072,
+          max_output_tokens: null,
+          category: "chat",
+          imported: false,
+          enabled: false,
+          available: true,
+        },
+      ],
+    });
+    vi.spyOn(api, "importProviderModels").mockImplementation(async (_id, models) => ({
+      ...MODEL_SETTINGS,
+      providers: [
+        {
+          ...CONNECTION,
+          models: [
+            IMPORTED_MODEL,
+            ...models.map((model) => ({
+              model_id: model.model_id,
+              display_name: model.display_name ?? model.model_id,
+              description: model.description ?? "",
+              capabilities: model.capabilities ?? [],
+              context_window: model.context_window ?? null,
+              max_output_tokens: model.max_output_tokens ?? null,
+              category: model.category ?? "chat",
+              enabled: true,
+              available: true,
+              imported_at: "2026-01-01T12:00:00Z",
+            })),
+          ],
+        },
+      ],
+    }));
+    vi.spyOn(api, "toggleProviderModel").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "removeProviderModel").mockResolvedValue(MODEL_SETTINGS);
+    vi.spyOn(api, "updateMessage").mockImplementation(async (_cid, mid, content) =>
+      message(mid, "user", content),
+    );
+    vi.spyOn(api, "deleteMessage").mockResolvedValue(undefined);
+    vi.spyOn(api, "streamRegenerateReply").mockImplementation(async function* () {
+      yield { type: "done", message: message("m3", "assistant", "A fresh answer.") };
     });
 
     vi.spyOn(api, "fetchCreativeWorkflow").mockResolvedValue({ run: null, concept: null });
@@ -641,6 +793,171 @@ describe("App shell", () => {
     ).toBeInTheDocument();
   });
 
+  it("switches the chat model from the composer without losing conversation history", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchModels).mockResolvedValue({
+      ...MODEL_SETTINGS,
+      providers: [
+        CONNECTION,
+        {
+          ...CONNECTION,
+          provider_id: "p2",
+          kind: "openai",
+          name: "OpenAI work",
+          base_url: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          charges_money: true,
+          has_api_key: true,
+          models: [
+            {
+              ...IMPORTED_MODEL,
+              model_id: "gpt-4o-mini",
+              display_name: "GPT-4o mini",
+              description: "Fast small model.",
+              capabilities: ["chat", "tools"],
+              context_window: 128000,
+            },
+          ],
+        },
+      ],
+      available_models: [AVAILABLE_MODEL, CLOUD_AVAILABLE],
+    });
+    vi.mocked(api.listConversations).mockResolvedValue([CONVERSATION]);
+    vi.mocked(api.fetchConversation).mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [message("m1", "user", "Earlier thought"), message("m2", "assistant", "Earlier answer")],
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("Earlier thought")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /Model:/ }));
+    await userEvent.type(await screen.findByLabelText("Search models"), "gpt");
+    await userEvent.click(await screen.findByRole("option", { name: /GPT-4o mini/ }));
+
+    expect(screen.getByText("Earlier answer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Model: GPT-4o mini/ })).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Your message"), "Hello");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(api.streamAssistantReply).toHaveBeenCalledWith(
+        "conv-1",
+        "Hello",
+        [],
+        expect.any(AbortSignal),
+        { role: "chat", modelKey: "p2::gpt-4o-mini" },
+      ),
+    );
+  });
+
+  it("shows approved context and sends a writing action with its task role", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+
+    render(<App />);
+
+    expect(await screen.findByText("Story Bible: The Last Light")).toBeInTheDocument();
+    expect(await screen.findByText("Chapter 1 · The lamp room")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Brainstorm" }));
+
+    expect((screen.getByLabelText("Your message") as HTMLTextAreaElement).value).toContain(
+      "Brainstorm three strong directions",
+    );
+    expect(screen.getByText("Writing action: Brainstorm")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(api.streamAssistantReply).toHaveBeenCalledWith(
+        "conv-1",
+        expect.stringContaining("Brainstorm three strong directions"),
+        [],
+        expect.any(AbortSignal),
+        { role: "brainstorming" },
+      ),
+    );
+  });
+
+  it("edits and deletes messages in an open conversation", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.listConversations).mockResolvedValue([CONVERSATION]);
+    vi.mocked(api.fetchConversation).mockResolvedValue({
+      conversation: CONVERSATION,
+      messages: [message("m1", "user", "First draft"), message("m2", "assistant", "First answer")],
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<App />);
+
+    expect(await screen.findByText("First draft")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    const field = screen.getByLabelText("Edit message");
+    await userEvent.clear(field);
+    await userEvent.type(field, "Sharper draft");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.updateMessage).toHaveBeenCalledWith("conv-1", "m1", "Sharper draft", false),
+    );
+    expect(await screen.findByText("Sharper draft")).toBeInTheDocument();
+    expect(await screen.findByText("Message updated.")).toBeInTheDocument();
+
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete message" });
+    await userEvent.click(deleteButtons[deleteButtons.length - 1]!);
+
+    await waitFor(() => expect(api.deleteMessage).toHaveBeenCalledWith("conv-1", "m2"));
+    expect(await screen.findByText("Message deleted.")).toBeInTheDocument();
+    expect(screen.queryByText("First answer")).not.toBeInTheDocument();
+  });
+
+  it("regenerates the latest answer through the streaming endpoint", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.listConversations).mockResolvedValue([CONVERSATION]);
+    vi.mocked(api.fetchConversation)
+      .mockResolvedValueOnce({
+        conversation: CONVERSATION,
+        messages: [message("m1", "user", "Hello"), message("m2", "assistant", "Old answer")],
+      })
+      .mockResolvedValue({
+        conversation: CONVERSATION,
+        messages: [
+          message("m1", "user", "Hello"),
+          message("m3", "assistant", "A fresh answer."),
+        ],
+      });
+
+    render(<App />);
+
+    expect(await screen.findByText("Old answer")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Regenerate answer" }));
+
+    await waitFor(() =>
+      expect(api.streamRegenerateReply).toHaveBeenCalledWith(
+        "conv-1",
+        "m2",
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText("A fresh answer.")).toBeInTheDocument();
+  });
+
+  it("links to model settings when no model has been imported", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchModels).mockResolvedValue({
+      ...MODEL_SETTINGS,
+      providers: [{ ...CONNECTION, models: [], model: "", configured: false }],
+      available_models: [],
+      active_model_key: null,
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("No model imported")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Set up models" }));
+    expect(await screen.findByText("Models & Providers")).toBeInTheDocument();
+  });
+
   it("shows the saved connections and the counted usage", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 
@@ -654,30 +971,55 @@ describe("App shell", () => {
     expect(screen.getByText(/Some token counts are estimates/)).toBeInTheDocument();
   });
 
-  it("adds a cloud connection with its own key", async () => {
+    it("discovers models for a new cloud connection and imports only the checked model", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 
     render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
     await userEvent.click(await screen.findByRole("button", { name: "Add a model connection" }));
-    await userEvent.selectOptions(screen.getByLabelText("Service"), "openai");
-    await userEvent.type(screen.getByLabelText("Model"), "gpt-4o-mini");
-    await userEvent.type(screen.getByLabelText(/API key/), "sk-test");
-    await userEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    await userEvent.click(screen.getByLabelText(/OpenAI/));
+    await userEvent.type(
+      screen.getByLabelText("API key (only for cloud services)"),
+      "sk-test",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Connect and find models" }));
+
+    await waitFor(() =>
+      expect(api.discoverModels).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "openai",
+          base_url: "https://api.openai.com/v1",
+          api_key: "sk-test",
+          charges_money: true,
+        }),
+      ),
+    );
+    expect(await screen.findByText(/Found 2 models/)).toBeInTheDocument();
+    expect(screen.getByText("Fast small model.")).toBeInTheDocument();
+    expect(screen.getByText("Embedding model.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByLabelText("Select GPT-4o mini"));
+    await userEvent.click(screen.getByRole("button", { name: "Import selected (1)" }));
 
     await waitFor(() =>
       expect(api.addProvider).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "openai",
           base_url: "https://api.openai.com/v1",
-          model: "gpt-4o-mini",
           api_key: "sk-test",
           charges_money: true,
+          models: [
+            expect.objectContaining({
+              model_id: "gpt-4o-mini",
+              display_name: "GPT-4o mini",
+              category: "chat",
+            }),
+          ],
         }),
       ),
     );
-    expect(await screen.findByText(/Connection saved/)).toBeInTheDocument();
+    expect(await screen.findByText(/Connection saved and 1 model imported/)).toBeInTheDocument();
   });
 
   it("removes the saved key of a connection", async () => {
@@ -706,38 +1048,69 @@ describe("App shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("saves the chat model choice and free-only mode", async () => {
+  it("saves the task model choice and free-only mode", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 
     render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-    await userEvent.selectOptions(await screen.findByLabelText("Chat model"), "p1");
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Chat model"),
+      "p1::qwen2.5:7b",
+    );
     await userEvent.click(screen.getByLabelText(/Free-only mode/));
     await userEvent.click(screen.getByRole("button", { name: "Save choices" }));
 
     await waitFor(() =>
       expect(api.saveRouting).toHaveBeenCalledWith({
         active_provider_id: "p1",
+        active_model_key: "p1::qwen2.5:7b",
         free_only: true,
         daily_request_limit: null,
-        assignments: { chat: "p1", writing: null, proofreading: null },
+        assignments: {
+          chat: null,
+          brainstorming: null,
+          writing: null,
+          style: null,
+          critique: null,
+          research: null,
+          proofreading: null,
+        },
+        model_assignments: {
+          chat: "p1::qwen2.5:7b",
+          brainstorming: null,
+          writing: null,
+          style: null,
+          critique: null,
+          research: null,
+          proofreading: null,
+        },
       }),
     );
     expect(await screen.findByText("Model choices saved.")).toBeInTheDocument();
   });
 
-  it("tests a saved connection and lists the models it offers", async () => {
+  it("revisits a saved connection, finds more models and imports them", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 
     render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Test Local model" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Find models for Local model" }),
+    );
 
-    await waitFor(() => expect(api.testProvider).toHaveBeenCalledWith("p1"));
-    expect(await screen.findByText(/Local model works/)).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "llama3.1:8b" })).toBeInTheDocument();
+    await waitFor(() => expect(api.discoverProviderModels).toHaveBeenCalledWith("p1"));
+    expect(await screen.findByText(/Local model works\. Found 2 models/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Select GPT-4o mini")).toBeDisabled();
+    await userEvent.click(screen.getByLabelText("Select Llama 3.1 8B"));
+    await userEvent.click(screen.getByRole("button", { name: "Import selected (1)" }));
+
+    await waitFor(() =>
+      expect(api.importProviderModels).toHaveBeenCalledWith("p1", [
+        expect.objectContaining({ model_id: "llama3.1:8b", display_name: "Llama 3.1 8B" }),
+      ]),
+    );
   });
 
   it("names unfinished features honestly", async () => {
@@ -843,7 +1216,7 @@ describe("App shell", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Research and Story Bible" }),
     );
-    expect(await screen.findByText("The Last Light", { exact: false })).toBeInTheDocument();
+    expect((await screen.findAllByText("The Last Light", { exact: false })).length).toBeGreaterThan(0);
     await userEvent.click(
       screen.getByRole("button", { name: "Start research and Story Bible" }),
     );
@@ -987,7 +1360,7 @@ describe("App shell", () => {
       await screen.findByRole("button", { name: "Plot architecture" }),
     );
 
-    expect(await screen.findByText("The Last Light")).toBeInTheDocument();
+    expect((await screen.findAllByText("The Last Light")).length).toBeGreaterThan(0);
     await userEvent.click(
       screen.getByRole("button", { name: "Start plot architecture" }),
     );
@@ -1287,7 +1660,7 @@ describe("App shell", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Publishing" }));
 
-    expect(await screen.findByText(/The lamp room/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/The lamp room/)).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: /Download/ })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Build manuscript" }));

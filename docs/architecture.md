@@ -35,9 +35,9 @@ reports. The author approves every outline and chapter; nothing becomes story ca
 | Configuration | pydantic-settings | Phase 1 ✅ |
 | Logging | `logging` + rotating files | Phase 1 ✅ |
 | Persistence | SQLite (SQLAlchemy/SQLModel) | Phase 3 ✅ |
-| Chat | Conversations, messages and attachments in SQLite; answers streamed as server-sent events and stoppable | Phase 4 ✅ |
+| Chat | Conversations, messages and attachments in SQLite; streamed, stoppable answers, message edit/regenerate/delete and writing-action context | Phase 4 ✅ (extended in v0.12.1) |
 | Model link | One OpenAI-compatible client for every service | Phase 4 ✅ |
-| Model management | Saved connections, keys, per-task choices, free-only mode, daily limit, usage counts | Phase 5 ✅ |
+| Model management | Saved connections, keys, live discovery and explicit import per connection, centralized model registry, per-task choices, free-only mode, daily limit, usage counts | Phase 5 ✅ (extended in v0.12.1) |
 | Research and Story Bible | Stored steps, research pause, approval writes canon and files | Phase 7 ✅ |
 | Plot architecture | Master plot, mystery, timeline, arcs, chapter outlines, validation; approval writes canon and files under `Plot/` | Phase 8 ✅ |
 
@@ -108,7 +108,7 @@ frontend/src/
 ├── App.tsx                      # application shell: chat, project, settings
 ├── styles.css                   # editorial design system (light/dark tokens)
 ├── ui/                          # chat, workflow, sidebar, context panel, settings, project panels
-├── hooks/                       # connection, theme, project, conversations, workflow
+├── hooks/                       # connection, theme, project, conversations, workflow, novel context
 ├── services/client.ts           # typed API client
 └── test/setup.ts                # Vitest + Testing Library environment
 ```
@@ -128,6 +128,17 @@ frontend/src/
 - **Workflow view.** The creative development screen sends an author action and then reads the
   stored run again; it never invents a step result. While a step runs it polls every 1.5 s, and every
   step it shows comes from the novel database, so closing the window loses nothing.
+- **Models & Providers.** Discovery is separate from import. Checking a connection lists the models
+  the service offers; nothing is saved until the author imports the checked models. The registry
+  stores imported models per connection under a stable `connection::model` key, keeps metadata only
+  when the service reports it, marks models unavailable after a later discovery, and clears choices
+  that point at a removed model. Existing model files keep loading.
+- **Chat workspace.** The composer has a searchable model picker grouped by provider, attachments
+  with drag-and-drop, and writing actions that send a task role without changing the chat default.
+  Message actions use the existing conversation store: edit (with optional cut of later messages),
+  delete, regenerate the latest answer and try again. The context panel and chat header show the
+  approved Story Bible and latest chapter from the novel database; no draft or unapproved text is
+  treated as canon.
 
 ## 6. Roadmap mapping
 
@@ -145,7 +156,6 @@ frontend/src/
 | 10 | Editorial system | ✅ Completed |
 | 11 | Narrative memory | ✅ Completed |
 | 12 | Publishing: manuscript compilation, DOCX formatting, export, whole-novel review | ✅ Completed |
-| 12 | Publishing (DOCX) | Planned |
 | 13 | Installer and distribution | Planned |
 
 ## 7. Architectural decisions and their rationale

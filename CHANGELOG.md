@@ -27,6 +27,30 @@ Rules:
 
 ---
 
+## [0.12.1] — Models & Providers and a calmer writing workspace
+
+This patch makes model management explicit and gives the writing workspace more room. A connection now lists the models the service offers, and only the models the author imports and enables can answer a chat or a writing task. The interface pairs a compact toolbar with a searchable model picker, writing actions, message actions and real approved story context. The version is now 0.12.1.
+
+### Added — Backend (`backend/`)
+
+- Model discovery: a connection can list the models its service offers without saving anything. OpenAI, OpenRouter, Gemini and Ollama-compatible shapes are read for descriptions, capabilities, context window and output limits; missing details stay empty and API keys are never saved or returned by discovery.
+- Central model registry: each connection keeps its imported models, and a model key combines connection and model name. Import, enable/disable and remove endpoints prevent duplicates, mark models that disappeared from a later discovery as unavailable, and clear choices that pointed at a removed model. Existing model files and the Phase 4 connection still load.
+- Task model routing: a default model key and per-task model choices sit beside the legacy connection choices. Chat sends accept a role and an optional model key; a plain reason explains why an unimported, disabled or unavailable model cannot answer. Free-only mode and the daily request limit still apply before every call.
+- Chat context and message actions: `GET /api/chat/context` returns the approved Story Bible and latest chapter summary. Messages can be edited (with an optional cut of later messages), deleted with their attachment copies, and regenerated as a stream. Writing roles receive the approved Story Bible and latest approved chapter as background; ordinary chat does not.
+
+### Added — Interface (`frontend/`)
+
+- Models & Providers screen: preset cards, connection validation, automatic discovery, a searchable and categorized checklist with capabilities, context window and descriptions, select all/none, Import selected, revisiting a connection with Find models, enable/remove imported models, default and per-task model selectors, and usage counts. Only imported, enabled models appear in other selectors.
+- Chat workspace: a compact toolbar and header, a modern composer with a searchable model picker grouped by provider, writing actions (Brainstorm, Continue, Rewrite, Improve, Critique, Research), attachment controls with drag-and-drop, and message actions to copy, edit, save and send again, regenerate, try again or delete. Streaming caret, stop state, errors, starter prompts, scroll-to-latest and Enter/Shift+Enter/Escape shortcuts are included.
+- Context side panel and chat context chips: approved Story Bible title, overview preview and characters, latest approved chapter, approved chapter count and conversation facts come from the backend; missing context is named honestly.
+- Responsive and theme-consistent styles for model cards, discovery lists, model menus, menus, messages and the composer, plus a direct Set up models link when nothing is imported.
+
+### Changed — Project
+
+- Version files and documentation now report `0.12.1`. Model settings responses keep their legacy fields while adding imported models, available models and task model choices.
+
+---
+
 ## [0.12.0] — Phase 12: Publishing
 
 Novellire now finishes the novel. A Publishing screen builds one formatted manuscript file from every

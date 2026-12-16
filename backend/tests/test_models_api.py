@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -420,3 +421,368 @@ def test_the_settings_file_never_lives_in_a_novel_folder(
 
     assert (tmp_data_dir / profiles.MODELS_FILE).is_file()
     assert not (launch_folder / ".novellire" / profiles.MODELS_FILE).exists()
+
+
+def test_discovery_reads_openai_openrouter_gemini_and_ollama_shapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payloads: dict[str, object] = {
+        "openai": {"object": "list", "data": [{"id": "gpt-4o-mini", "object": "model"}]},
+        "openrouter": {
+            "data": [
+                {
+                    "id": "acme/reasoner",
+                    "name": "Acme Reasoner",
+                    "description": "A careful reasoning model.",
+                    "context_length": 64000,
+                    "top_provider": {"max_completion_tokens": 8000},
+                    "pricing": {"prompt": "0", "completion": "0.00"},
+                    "supported_parameters": ["tools"],
+                    "architecture": {"input_modalities": ["text", "image"]},
+                }
+            ]
+        },
+        "gemini": {
+            "models": [
+                {
+                    "name": "models/gemini-2.0-flash",
+                    "displayName": "Gemini 2.0 Flash",
+                    "description": "Fast Gemini model.",
+                    "inputTokenLimit": 1048576,
+                    "outputTokenLimit": 8192,
+                }
+            ]
+        },
+        "ollama": {"models": [{"name": "qwen2.5:7b"}]},
+    }
+
+    async def fake_payload(profile: profiles.Profile) -> object:
+        return payloads[profile.kind]
+
+    monkeypatch.setattr(model_client, "_fetch_model_payload", fake_payload)
+
+    def discovered(kind: str) -> list[model_client.ModelInfo]:
+        profile = profiles.Profile(
+            provider_id=kind,
+            kind=kind,
+            name=kind,
+            base_url="http://127.0.0.1:9/v1",
+            model="",
+        )
+        return asyncio.run(model_client.discover_models(profile))
+
+    openai = discovered("openai")
+    assert len(openai) == 1
+    assert openai[0].model_id == "gpt-4o-mini"
+    assert openai[0].category == "chat"
+    assert openai[0].capabilities == ("chat",)
+    assert openai[0].context_window is None
+    assert openai[0].description == ""
+
+    openrouter = discovered("openrouter")
+    assert openrouter[0].display_name == "Acme Reasoner"
+    assert openrouter[0].description == "A careful reasoning model."
+    assert openrouter[0].context_window == 64000
+    assert openrouter[0].max_output_tokens == 8000
+    assert openrouter[0].category == "reasoning"
+    assert set(openrouter[0].capabilities) == {"chat", "reasoning", "vision", "tools", "free"}
+
+    gemini = discovered("gemini")
+    assert gemini[0].model_id == "gemini-2.0-flash"
+    assert gemini[0].display_name == "Gemini 2.0 Flash"
+    assert gemini[0].context_window == 1048576
+    assert gemini[0].max_output_tokens == 8192
+
+    ollama = discovered("ollama")
+    assert ollama[0].model_id == "qwen2.5:7b"
+    assert ollama[0].display_name == "qwen2.5:7b"
+
+
+def test_discovering_a_new_connection_does_not_save_the_key_or_models(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    async def fake_discover(profile: profiles.Profile) -> list[model_client.ModelInfo]:
+        seen.append((profile.base_url, profile.api_key))
+        return [
+            model_client.ModelInfo(
+                model_id="gpt-4o-mini",
+                display_name="GPT-4o mini",
+                description="Fast small model.",
+                capabilities=("chat", "tools"),
+                context_window=128000,
+                max_output_tokens=4096,
+            )
+        ]
+
+    monkeypatch.setattr(model_client, "discover_models", fake_discover)
+
+    response = client.post(
+        "/api/models/discover",
+        json={
+            "kind": "openai",
+            "base_url": "https://api.openai.com/v1/",
+            "api_key": "sk-secret",
+        },
+    )
+
+    assert response.status_code == 200
+    assert seen == [("https://api.openai.com/v1", "sk-secret")]
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["models"] == [
+        {
+            "model_id": "gpt-4o-mini",
+            "display_name": "GPT-4o mini",
+            "description": "Fast small model.",
+            "capabilities": ["chat", "tools"],
+            "context_window": 128000,
+            "max_output_tokens": 4096,
+            "category": "chat",
+            "imported": False,
+            "enabled": False,
+            "available": True,
+        }
+    ]
+    assert "sk-secret" not in response.text
+    assert client.get("/api/models").json()["providers"] == []
+
+    async def refused(profile: profiles.Profile) -> list[model_client.ModelInfo]:
+        raise model_client.ProviderError(
+            "The AI service refused the key. Check the key in Settings.",
+            details={"status": 401},
+        )
+
+    monkeypatch.setattr(model_client, "discover_models", refused)
+    failed = client.post(
+        "/api/models/discover",
+        json={"kind": "openai", "api_key": "sk-wrong"},
+    )
+    assert failed.status_code == 502
+    assert "refused the key" in failed.json()["error"]["message"]
+    assert "sk-wrong" not in failed.text
+    assert client.get("/api/models").json()["providers"] == []
+
+
+def test_discovered_models_stay_separate_until_imported_and_toggled(
+    client: TestClient, settings: AppSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    added = add_connection(client, kind="openai", model="", api_key="k")
+    provider_id = added["providers"][0]["provider_id"]
+    assert added["providers"][0]["models"] == []
+    assert added["available_models"] == []
+
+    async def two_models(profile: profiles.Profile) -> list[model_client.ModelInfo]:
+        return [
+            model_client.ModelInfo(
+                model_id="gpt-4o-mini",
+                display_name="GPT-4o mini",
+                description="Fast small model.",
+                capabilities=("chat", "tools"),
+                context_window=128000,
+                max_output_tokens=4096,
+            ),
+            model_client.ModelInfo(
+                model_id="gpt-4o",
+                display_name="GPT-4o",
+                capabilities=("chat", "vision"),
+                context_window=128000,
+            ),
+        ]
+
+    monkeypatch.setattr(model_client, "discover_models", two_models)
+    discovery = client.post(f"/api/models/providers/{provider_id}/discover")
+    assert discovery.status_code == 200
+    assert [item["model_id"] for item in discovery.json()["models"]] == [
+        "gpt-4o-mini",
+        "gpt-4o",
+    ]
+    assert all(item["imported"] is False for item in discovery.json()["models"])
+
+    # Discovery alone never imports a model or exposes it to chat.
+    screen = client.get("/api/models").json()
+    assert screen["providers"][0]["models"] == []
+    assert screen["available_models"] == []
+    no_import = selection.select_for_role(settings.data_dir, "chat")
+    assert no_import.profile is None
+    assert "No model is imported" in (no_import.reason or "")
+
+    imported = client.post(
+        f"/api/models/providers/{provider_id}/import",
+        json={
+            "models": [
+                {
+                    "model_id": "gpt-4o-mini",
+                    "display_name": "GPT-4o mini",
+                    "description": "Fast small model.",
+                    "capabilities": ["chat", "tools"],
+                    "context_window": 128000,
+                    "max_output_tokens": 4096,
+                    "category": "chat",
+                }
+            ]
+        },
+    )
+    assert imported.status_code == 200
+    key = f"{provider_id}::gpt-4o-mini"
+    body = imported.json()
+    assert [item["model_id"] for item in body["providers"][0]["models"]] == ["gpt-4o-mini"]
+    assert [item["key"] for item in body["available_models"]] == [key]
+    assert body["active_model_key"] == key
+    model = body["available_models"][0]
+    assert model["provider_name"] == "OpenAI"
+    assert model["capabilities"] == ["chat", "tools"]
+    assert model["context_window"] == 128000
+
+    # Importing the same model again skips the duplicate and can add a new one.
+    again = client.post(
+        f"/api/models/providers/{provider_id}/import",
+        json={
+            "models": [
+                {"model_id": "gpt-4o-mini", "display_name": "GPT-4o mini"},
+                {"model_id": "gpt-4o", "display_name": "GPT-4o"},
+            ]
+        },
+    )
+    ids = [item["model_id"] for item in again.json()["providers"][0]["models"]]
+    assert ids == ["gpt-4o-mini", "gpt-4o"]
+    assert len(again.json()["available_models"]) == 2
+
+    disabled = client.patch(
+        f"/api/models/providers/{provider_id}/models",
+        json={"model_id": "gpt-4o-mini", "enabled": False},
+    )
+    assert disabled.status_code == 200
+    assert [item["model_id"] for item in disabled.json()["available_models"]] == ["gpt-4o"]
+    assert disabled.json()["active_model_key"] == f"{provider_id}::gpt-4o"
+    chosen = selection.select_for_role(settings.data_dir, "chat", model_key=key)
+    assert chosen.profile is None
+    assert chosen.reason is not None and "turned off" in chosen.reason
+
+    removed = client.post(
+        f"/api/models/providers/{provider_id}/models/remove",
+        json={"model_id": "gpt-4o-mini"},
+    )
+    assert removed.status_code == 200
+    assert [item["model_id"] for item in removed.json()["providers"][0]["models"]] == [
+        "gpt-4o"
+    ]
+    missing = client.post(
+        f"/api/models/providers/{provider_id}/models/remove",
+        json={"model_id": "gpt-4o-mini"},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "model_not_found"
+
+
+def test_sync_marks_missing_models_unavailable_and_task_models_can_be_chosen(
+    client: TestClient, settings: AppSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    added = add_connection(client, kind="openai", model="", api_key="k")
+    provider_id = added["providers"][0]["provider_id"]
+
+    async def both(profile: profiles.Profile) -> list[model_client.ModelInfo]:
+        return [
+            model_client.ModelInfo(model_id="gpt-4o-mini", display_name="GPT-4o mini"),
+            model_client.ModelInfo(model_id="gpt-4o", display_name="GPT-4o"),
+        ]
+
+    monkeypatch.setattr(model_client, "discover_models", both)
+    assert client.post(f"/api/models/providers/{provider_id}/discover").status_code == 200
+    imported = client.post(
+        f"/api/models/providers/{provider_id}/import",
+        json={"models": [{"model_id": "gpt-4o-mini"}, {"model_id": "gpt-4o"}]},
+    )
+    assert imported.status_code == 200
+    mini_key = f"{provider_id}::gpt-4o-mini"
+    full_key = f"{provider_id}::gpt-4o"
+
+    saved = client.put(
+        "/api/models/routing",
+        json={
+            "active_provider_id": provider_id,
+            "active_model_key": full_key,
+            "free_only": False,
+            "daily_request_limit": None,
+            "assignments": {},
+            "model_assignments": {"brainstorming": mini_key},
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["active_model_key"] == full_key
+    assert saved.json()["model_assignments"] == {"brainstorming": mini_key}
+
+    chat = selection.select_for_role(settings.data_dir, "chat")
+    assert chat.profile is not None and chat.profile.model == "gpt-4o"
+    writing = selection.select_for_role(settings.data_dir, "brainstorming")
+    assert writing.profile is not None and writing.profile.model == "gpt-4o-mini"
+    explicit = selection.select_for_role(settings.data_dir, "chat", model_key=mini_key)
+    assert explicit.profile is not None and explicit.profile.model == "gpt-4o-mini"
+
+    unknown = client.put(
+        "/api/models/routing",
+        json={
+            "active_provider_id": provider_id,
+            "active_model_key": "nope::missing",
+            "free_only": False,
+            "daily_request_limit": None,
+            "assignments": {},
+            "model_assignments": {},
+        },
+    )
+    assert unknown.status_code == 400
+    assert unknown.json()["error"]["code"] == "provider_invalid"
+
+    async def only_mini(profile: profiles.Profile) -> list[model_client.ModelInfo]:
+        return [model_client.ModelInfo(model_id="gpt-4o-mini", display_name="GPT-4o mini")]
+
+    monkeypatch.setattr(model_client, "discover_models", only_mini)
+    synced = client.post(f"/api/models/providers/{provider_id}/discover")
+    assert synced.status_code == 200
+    assert synced.json()["models"] == [
+        {
+            "model_id": "gpt-4o-mini",
+            "display_name": "GPT-4o mini",
+            "description": "",
+            "capabilities": [],
+            "context_window": None,
+            "max_output_tokens": None,
+            "category": "chat",
+            "imported": True,
+            "enabled": True,
+            "available": True,
+        }
+    ]
+    screen = client.get("/api/models").json()
+    entries = {item["model_id"]: item for item in screen["providers"][0]["models"]}
+    assert entries["gpt-4o"]["available"] is False
+    assert [item["key"] for item in screen["available_models"]] == [mini_key]
+    gone = selection.select_for_role(settings.data_dir, "chat", model_key=full_key)
+    assert gone.profile is None
+    assert gone.reason is not None and "no longer offered" in gone.reason
+
+
+def test_switching_only_the_default_connection_moves_the_default_model(
+    client: TestClient, settings: AppSettings
+) -> None:
+    first = add_connection(client, model="qwen2.5:7b")["providers"][0]
+    second = add_connection(client, kind="lmstudio", model="mistral:7b")["providers"][1]
+
+    switched = client.put(
+        "/api/models/routing",
+        json={
+            "active_provider_id": second["provider_id"],
+            "free_only": False,
+            "daily_request_limit": None,
+            "assignments": {},
+        },
+    )
+    assert switched.status_code == 200
+    assert switched.json()["active_provider_id"] == second["provider_id"]
+    assert switched.json()["active_model_key"] == f"{second['provider_id']}::mistral:7b"
+    chosen = selection.select_for_role(settings.data_dir, "chat")
+    assert chosen.profile is not None
+    assert chosen.profile.provider_id == second["provider_id"]
+    assert chosen.profile.model == "mistral:7b"
+    assert first["provider_id"] != second["provider_id"]
