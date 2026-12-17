@@ -1,180 +1,272 @@
+![Novellire banner placeholder](docs/assets/banner.png)
+
+<div align="center">
+
 # Novellire
 
-**Novellire is a local-first, AI-assisted novel-writing studio** that turns a folder on your computer into a complete publishing house: a conversational writing team of AI agents that helps you plan, develop, outline, write, review and export a full novel — while *you* remain the creative director and approve every important decision.
+Local-first, AI-assisted novel-writing studio.
 
-> **Status: Phase 12 of 13 complete — Publishing. Current version `0.12.1`.**
-> The `novellire` command runs from a novel folder, detects/creates/opens the project, starts the backend and opens the interface. The folder is the workspace — everything lives there, and each novel keeps its own SQLite database.
-> In the interface you can create or open a novel, chat with an AI model, keep conversation history, attach text files, back the novel up, restore a backup, export it as one archive, and import that archive into a new folder — no API calls needed.
-> **Creative development** takes a story idea through four brainstormed directions, one concept, an independent critique and a validation. You choose the direction and approve the concept; only approval stores it in the novel. Every step is saved, so a run continues where it stopped.
-> **Research and Story Bible** builds the bible from the approved concept: a research plan, a pause for your sources and notes, then the dossier, characters, world, relationships and timeline. Only your approval saves the bible as canon.
-> **Plot architecture** builds the plot plan from the approved bible: master plot, mystery architecture, story timeline, character arcs, chapter outlines and a validation. Only your approval saves the plan as canon.
-> **Chapter production** writes one chapter from the approved plot plan: it builds the story context, writes a detailed outline for your approval, then writes the draft. Only your approval of the chapter saves it as canon.
-> **Models & Providers** keeps a list of connections (local models and cloud services), with a key only where the service needs one. It checks a connection, fetches every model the service offers and lets you import only the models you choose, with a searchable list, capabilities and context window where the service reports them. Only imported, enabled models appear in the chat model picker and per-task choices. A free-only mode, a daily request limit and usage counts sit beside the choices. Without a usable model Novellire keeps your work and says why it cannot answer. The chat composer also offers writing actions (Brainstorm, Continue, Rewrite, Improve, Critique, Research) and the side panel shows the approved Story Bible and latest chapter. Publishing builds a formatted manuscript file from the approved chapters and reviews the whole novel.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+[![Node.js 22.12+](https://img.shields.io/badge/node.js-22.12%2B-brightgreen.svg)](https://nodejs.org/)
+</br>
+Novellire turns a folder on your computer into a local-first, AI-assisted novel-writing studio.
 
----
+</div>
+</br>
 
-## Why Novellire?
+## What is Novellire?
 
-Large language models can write prose. Writing a *novel* needs something else: persistent story memory, continuity, plot architecture, mystery logic, character knowledge and a human who decides.
+Novellire is a local web application for novel writers. It combines a FastAPI backend, a React interface, saved story memory, and AI-assisted workflows.
 
-Novellire is designed around three ideas:
+The problem it solves is that writing a novel needs more than a chat window. A novel needs persistent story memory, continuity, plot structure, character knowledge, and an author who decides. Large language models can help with drafts and analysis, but they do not replace the author's control.
 
-1. **The author is the creative director.** AI suggestions never become story canon by themselves. Chapter outlines and chapters require explicit approval.
-2. **The story lives in your folder.** A novel project is a normal folder you own, with human-readable files and a structured database. No account, no cloud dependency, no service that can disappear.
-3. **Provider independence.** Cloud or local AI providers are configured and can be switched at any time. Local-only operation is possible; paying for an API is never required by the application.
+Novellire keeps the story in your folder. A novel is an ordinary folder with a project marker, a SQLite database, and document folders. Nothing is sent to a paid service unless you configure a cloud provider. The interface is local-first, and every important step, such as an outline or a chapter, requires your approval.
 
-## Features
+Novellire is for novel writers who want a private, local-first tool. It is also useful for developers who want a clean, well-tested codebase.
 
-| Area | Availability |
-| --- | --- |
-| Local backend (FastAPI) with health endpoint | ✅ Phase 1 |
-| Web interface with live backend connection status | ✅ Phase 1 |
-| Light / dark / system appearance, reduced motion, keyboard-accessible controls | ✅ Phase 1 |
-| Configuration, structured logging, user-facing error messages | ✅ Phase 1 |
-| Automated backend + frontend tests | ✅ Phase 1 |
-| Folder-based `novellire` command and project workspaces | ✅ Phase 2 |
-| Project database (SQLite) created and restored per project | ✅ Phase 3 |
-| Backups, restore and import/export (interface and API) | ✅ Phase 3 |
-| Interface controls: create or open a novel, close it, check a folder | ✅ Phase 3 |
-| ChatGPT-style conversations with saved history and streamed answers | ✅ Phase 4 |
-| Stop a running answer; the text so far is kept | ✅ Phase 4 |
-| Text attachments in a conversation | ✅ Phase 4 |
-| Several saved model connections (Ollama, LM Studio, OpenAI, Gemini, OpenRouter, custom) | ✅ Phase 5 |
-| Keys kept on this computer, never in a novel folder, and removable | ✅ Phase 5 |
-| Connection test that lists the models the address offers | ✅ Phase 5 |
-| Free-only mode and a daily request limit, enforced before each call | ✅ Phase 5 |
-| Request and token usage for today and this month (no money totals) | ✅ Phase 5 |
-| A model choice for every available writing task, starting with the chat | ✅ Phase 5 |
-| Live model discovery with a searchable, categorized import list; only imported, enabled models appear in pickers | ✅ v0.12.1 |
-| Compact chat workspace: searchable model picker, writing actions, message edit/regenerate/delete, approved story context | ✅ v0.12.1 |
-| Guided creative development: brainstorm, concept, critique, validation, approval | ✅ Phase 6 |
-| Four brainstormed directions; you choose the one that becomes the concept | ✅ Phase 6 |
-| Independent critique and idea validation before you decide | ✅ Phase 6 |
-| Approval interrupt: only your approval stores a story concept | ✅ Phase 6 |
-| Saved workflow checkpoints, so a run resumes after a restart | ✅ Phase 6 |
-| Research and Story Bible | ✅ Phase 7 |
-| Plot architecture | ✅ Phase 8 |
-| Chapter planning and production | ✅ Phase 9 |
-| Chapter production | ✅ Phase 9 |
-| Editorial system (audits, repair, proofreading) | ✅ Phase 10 |
-| Narrative memory (summaries, facts, knowledge, open questions) | ✅ Phase 11 |
-| Manuscript export (DOCX) and whole-novel review | ✅ Phase 12 |
-| Windows installer and distribution | ⏳ Phase 13 |
+## Key Features
 
-The full roadmap, architecture and mandatory requirements are defined in the project specification (`AGENTS.md`, kept locally and intentionally not committed to Git).
+### Workspace and projects
+
+- Create, open, inspect, and close novel folders.
+- Each novel is a folder with its own project marker and SQLite database.
+- Create, list, restore, and export backups.
+- Export a novel to an archive and import it into a new folder.
+
+### Chat and messages
+
+- Save conversations with messages.
+- Send messages and receive streamed answers.
+- Stop a running answer; the text received so far is kept.
+- Edit, delete, or regenerate messages.
+- Attach text files to a conversation and download them.
+- Choose a model with a searchable picker.
+- Use writing actions: Brainstorm, Continue, Rewrite, Improve, Critique, and Research.
+- Show the approved Story Bible and latest chapter in the side panel.
+
+### Models and providers
+
+- Add connections for Ollama, LM Studio, OpenAI, Google Gemini, OpenRouter, or any other OpenAI-compatible service.
+- Test a connection and list the models it offers.
+- Discover models without saving them.
+- Import selected models.
+- Enable or disable imported models.
+- Choose a default model and model choices per writing task.
+- Use free-only mode and a daily request limit.
+- See request and token usage.
+
+### Creative workflows
+
+- Creative development: brainstorm, choose a direction, approve a concept, critique, and validate ideas.
+- Research and Story Bible: record sources and notes, then build the Story Bible.
+- Plot architecture: build the master plot, mystery architecture, timeline, character arcs, and chapter outlines.
+- Chapter production: build a detailed outline, approve it, then write the draft.
+- Editorial review: run plot, continuity, mystery, character, style, and proofreading audits.
+- Story memory: store summaries, facts, knowledge, events, and open questions.
+- Publishing: review the whole novel and build a manuscript from approved chapters.
+
+### Files and publishing
+
+- Build a manuscript from approved chapters as DOCX and download it.
+
+## Screenshots / Preview
+
+Replace the placeholders below with real screenshots.
+
+![Chat interface placeholder](docs/assets/chat-interface-placeholder.png)
+
+![Models and Providers placeholder](docs/assets/models-and-providers-placeholder.png)
+
+## How Novellire Works
+
+1. A novel is an ordinary folder. The `novellire` command detects the folder or creates a new novel there.
+2. Novellire starts a local backend on `127.0.0.1` and opens the web interface in your browser.
+3. You use the chat, model settings, and workflow screens. Workflow runs are stored in the novel database and can be polled.
+4. Approval gates protect story canon. Only explicit approvals store an outline or chapter as canon.
+5. Backups, exports, imports, and the manuscript build create files inside the novel folder.
+
+## Requirements
+
+- Windows 11 is the primary target. macOS and Linux are also supported by the code.
+- Python 3.11 or later.
+- Node.js 22.12 or later (Node 24 is recommended).
+- A local terminal and a default browser.
 
 ## Installation
 
-The one-command Windows installer is delivered in **Phase 13**. Until then, Novellire runs from the repository, using its own isolated Python virtual environment and local Node.js packages.
-
-**Requirements (development only):** Windows 11, Python 3.11+, Node.js 22.12+ (Node 24 recommended).
+### Backend
 
 ```powershell
-# 1. Backend dependencies (inside backend/.venv — your global Python is not modified)
 cd backend
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pip install httpx sqlmodel
+.venv\Scripts\python.exe -m pip install -e .
+```
 
-# 2. Frontend dependencies (inside frontend/node_modules)
-cd ..\frontend
+The backend install also creates the `novellire` command.
+
+### Frontend
+
+```powershell
+cd frontend
 npm install
 ```
 
 ## Running Novellire
 
-### From a novel folder (recommended)
+After installing the backend and frontend, open a terminal in a novel folder and run:
 
 ```powershell
-# In your novel's folder
-cd D:\MyNovels\TheSilentWitness
 novellire
 ```
 
-This detects the project, starts the local backend, and opens the interface in your browser.
-`novellire --new --name "The Silent Witness"` creates the project first.
+This starts a local backend and opens the web interface. Use `--no-browser` to see the URL instead of opening a browser.
 
-### Development mode (two terminals, from the repository)
+Useful commands:
 
 ```powershell
-# Terminal 1 — backend (http://127.0.0.1:8000)
-cd backend
-.venv\Scripts\python.exe -m app
-
-# Terminal 2 — web interface (http://127.0.0.1:5173)
-cd frontend
-npm run dev
+novellire --new --name "My Novel"
+novellire --project D:\Path\To\Novel
+novellire --port 8765
+novellire --no-browser
+novellire stop
+novellire status
 ```
 
-Open <http://127.0.0.1:5173>. The page shows the live status of the backend — if the backend is not running, the interface explains exactly that instead of pretending everything is fine.
+For development without the launcher, run the backend with `python -m app` from `backend`, and run the frontend with `npm run dev` from `frontend`.
 
-The API is documented at <http://127.0.0.1:8000/api/docs> while running in development mode.
+## AI Providers & Model Setup
 
-### Configuration
+Novellire supports these provider types:
 
-The backend reads optional environment variables (or a `.env` file inside `backend/`):
+- Ollama (local)
+- LM Studio (local)
+- OpenAI
+- Google Gemini
+- OpenRouter
+- Any other OpenAI-compatible service
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `NOVELLIRE_HOST` | `127.0.0.1` | Bind address. Keep it on localhost unless you know what you are doing. |
-| `NOVELLIRE_PORT` | `8000` | Backend port. |
-| `NOVELLIRE_ENVIRONMENT` | `development` | `development`, `production` or `test`. |
-| `NOVELLIRE_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
-| `NOVELLIRE_DATA_DIR` | `%LOCALAPPDATA%\Novellire` | Per-user application data (logs, later settings and credentials). |
-| `NOVELLIRE_FRONTEND_DIR` | unset | Serve a built frontend from the backend. |
-| `NOVELLIRE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Development frontend origins. |
+How it works:
 
-`NOVELLIRE_API_TARGET` (default `http://127.0.0.1:8000`) tells the Vite development server where to proxy `/api` requests.
+- Add a connection and test it.
+- Discover the models the connection offers.
+- Import only the models you choose.
+- Enable or disable imported models.
+- Set a default model and per-task model choices.
+- Turn on free-only mode and set a daily request limit.
+- See request and token usage.
 
-## Project folders
+API keys are stored in the application data directory. They are not written into a novel folder.
 
-A Novellire novel is an ordinary folder. The `novellire` command treats the folder you run it from as the active novel and stores everything inside it:
+## Project Structure
 
 ```text
-TheSilentWitness/
-├── .novellire/        # project marker, database, memory, workflow checkpoints, backups
-├── StoryBible/        # premise, characters, world, relationships, timeline, style guide
-├── Plot/              # master plot, acts, mystery architecture, chapter outlines
-├── Chapters/          # per-chapter outlines, drafts, approved versions, audit reports
-├── Manuscript/        # compiled manuscript and exports (DOCX)
-├── Research/          # research dossiers with sources and access dates
-├── Reports/           # editorial and validation reports
-└── Attachments/       # files you attach to conversations
+.
+├── backend/
+├── frontend/
+├── docs/
+├── README.md
+├── CONTRIBUTING.md
+├── LICENSE
+└── CHANGELOG.md
 ```
 
-Novel folders are **never** created inside this repository, and the application installation is kept separate from novel data, so updating or uninstalling Novellire never touches your novels.
+A novel folder contains:
 
-## Development
+```text
+YourNovel/
+├── .novellire/        # project marker and database
+├── StoryBible/
+├── Plot/
+├── Chapters/
+├── Manuscript/
+├── Research/
+├── Reports/
+└── Attachments/
+```
 
-| Command (from the repository root) | Purpose |
-| --- | --- |
-| `cd backend; .venv\Scripts\python.exe -m pytest -q` | Backend test suite (includes real HTTP integration tests). |
-| `cd backend; .venv\Scripts\python.exe -m ruff check app tests` | Lint the backend. |
-| `cd backend; .venv\Scripts\python.exe -m mypy app` | Static type check the backend. |
-| `cd frontend; npm run typecheck` | Type check the frontend. |
-| `cd frontend; npm test` | Frontend tests (Vitest + Testing Library). |
-| `cd frontend; npm run lint` | Lint the frontend. |
-| `cd frontend; npm run build` | Production build of the web interface. |
+## Configuration
 
-Documentation lives in [`docs/`](docs/):
+The backend reads settings from environment variables or from a `.env` file in the `backend` folder.
 
-- [Architecture](docs/architecture.md) — how the pieces fit together and why.
-- [Development](docs/development.md) — environment, tests, code conventions, roadmap status.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NOVELLIRE_HOST` | `127.0.0.1` | Bind address for the backend. |
+| `NOVELLIRE_PORT` | `8000` | Backend port. |
+| `NOVELLIRE_ENVIRONMENT` | `development` | `development`, `production`, or `test`. |
+| `NOVELLIRE_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. |
+| `NOVELLIRE_DATA_DIR` | Per-user application data directory | Where application settings, logs, and model credentials are stored. |
+| `NOVELLIRE_FRONTEND_DIR` | unset | Path to the built frontend; when set, the backend serves the interface. |
+| `NOVELLIRE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Origins allowed to call the API in development. |
+| `NOVELLIRE_API_TARGET` | `http://127.0.0.1:8000` | Backend URL used by the Vite dev server to proxy `/api`. |
+
+## Development Guide
+
+### Backend setup
+
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pip install httpx sqlmodel
+```
+
+### Frontend setup
+
+```powershell
+cd frontend
+npm install
+```
+
+### Backend checks
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe -m ruff check app tests
+.venv\Scripts\python.exe -m ruff format app tests
+.venv\Scripts\python.exe -m mypy app
+```
+
+### Frontend checks
+
+```powershell
+cd frontend
+npm run typecheck
+npm test
+npm run lint
+npm run build
+```
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Development guide](docs/development.md)
 
 ## Contributing
 
-**Anyone is welcome to contribute** — code, tests, design, documentation, bug reports or ideas. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md): it covers the development setup, the quality gates every change must pass, coding and commit standards, security reporting and the project principles no change may break.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Repository rules
+## License
 
-- **No automated Git operations.** This repository is never committed or pushed by tooling; all version-control actions belong to the author.
-- `AGENTS.md` (the internal build specification) is intentionally excluded from Git via `.gitignore`.
-- Nothing generated (virtual environments, `node_modules`, builds, logs, secrets, novel projects) is ever committed.
+MIT License. See [LICENSE](LICENSE).
 
-## Licence
+## Acknowledgements
 
-MIT License © 2026 Prabir Kumar Das — see [LICENSE](LICENSE).
+- Python 3.11 or later
+- FastAPI and Uvicorn
+- React, TypeScript, and Vite
+- SQLite through SQLAlchemy and SQLModel
+- Pydantic and pydantic-settings
+- httpx
+- python-docx
+- pytest, Vitest, Testing Library, ESLint, MyPy, and Ruff
 
-## Changelog and versioning
+## Project Links
 
-See [CHANGELOG.md](CHANGELOG.md) — one titled entry per version, newest first. Versions are `0.<phase>.<patch>`: the middle number is the completed development phase, the last number is a minor change within it, and the leading `0` becomes `1` once Novellire is production-ready.
+- [Repository](https://github.com/theprabir/Novellire)
+- [Issue tracker](https://github.com/theprabir/Novellire/issues)
+- [Discussions](https://github.com/theprabir/Novellire/discussions)

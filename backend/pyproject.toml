@@ -8,10 +8,8 @@ name = "novellire"
 # Keep in sync with app/__init__.py, frontend/package.json and CHANGELOG.md.
 version = "0.12.1"
 description = "Novellire - local-first AI-powered novel-writing studio."
-readme = "../README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["../LICENSE"]
 authors = [{ name = "Prabir Kumar Das" }]
 dependencies = [
     "fastapi[standard-no-fastapi-cloud-cli]==0.168.0",
@@ -19,6 +17,8 @@ dependencies = [
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
     "python-docx==1.2.0",
+    "httpx==0.29.0",
+    "sqlmodel==0.0.51",
 ]
 
 [project.optional-dependencies]

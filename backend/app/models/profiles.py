@@ -220,7 +220,7 @@ class Profile:
     api_key: str = ""
     charges_money: bool = False
     temperature: float = 0.7
-    max_output_tokens: int = 2048
+    max_output_tokens: int | None = None
     imported_models: tuple[ImportedModel, ...] = ()
     last_synced_at: str | None = None
 
@@ -439,7 +439,9 @@ def _clean_temperature(value: float) -> float:
     return min(2.0, max(0.0, round(float(value), 2)))
 
 
-def _clean_max_output(value: int) -> int:
+def _clean_max_output(value: int | None) -> int | None:
+    if value is None:
+        return None
     return min(32000, max(1, int(value)))
 
 
@@ -564,7 +566,7 @@ def _profile_from_record(data: dict[str, Any]) -> Profile | None:
         api_key=str(data.get("api_key") or ""),
         charges_money=bool(data.get("charges_money", False)),
         temperature=_clean_temperature(data.get("temperature", 0.7)),
-        max_output_tokens=_clean_max_output(data.get("max_output_tokens", 2048)),
+        max_output_tokens=_clean_max_output(data.get("max_output_tokens")),
         imported_models=tuple(imported[:MAX_IMPORTED_MODELS]),
         last_synced_at=(
             str(data["last_synced_at"]) if isinstance(data.get("last_synced_at"), str) else None
@@ -606,7 +608,7 @@ def _legacy_profile(data: dict[str, Any]) -> Profile | None:
         api_key=api_key,
         charges_money=paid,
         temperature=_clean_temperature(data.get("temperature", 0.7)),
-        max_output_tokens=_clean_max_output(data.get("max_output_tokens", 2048)),
+        max_output_tokens=_clean_max_output(data.get("max_output_tokens")),
         imported_models=imported,
     )
 
@@ -756,7 +758,7 @@ def add_profile(
     api_key: str | None,
     charges_money: bool | None,
     temperature: float = 0.7,
-    max_output_tokens: int = 2048,
+    max_output_tokens: int | None = None,
     models: list[ImportedModel] | None = None,
 ) -> tuple[Registry, Profile]:
     """Save a new connection and make it the active one when it is the first."""
@@ -807,6 +809,13 @@ def add_profile(
     return updated, profile
 
 
+class _Unset:
+    """Marker for a field the caller did not change."""
+
+
+UNSET = _Unset()
+
+
 def update_profile(
     data_dir: Path,
     provider_id: str,
@@ -817,9 +826,14 @@ def update_profile(
     api_key: str | None = None,
     charges_money: bool | None = None,
     temperature: float | None = None,
-    max_output_tokens: int | None = None,
+    max_output_tokens: int | None | _Unset = UNSET,
 ) -> tuple[Registry, Profile]:
-    """Change one connection. ``api_key=None`` keeps the saved key."""
+    """Change one connection.
+
+    ``name``, ``base_url``, ``api_key``, ``charges_money`` and ``temperature``
+    keep their saved value when ``None``. For ``max_output_tokens`` the
+    sentinel ``UNSET`` keeps the saved value; pass ``None`` to clear it.
+    """
 
     registry = load_registry(data_dir)
     current = registry.find(provider_id)
@@ -853,9 +867,9 @@ def update_profile(
             _clean_temperature(temperature) if temperature is not None else current.temperature
         ),
         max_output_tokens=(
-            _clean_max_output(max_output_tokens)
-            if max_output_tokens is not None
-            else current.max_output_tokens
+            current.max_output_tokens
+            if max_output_tokens is UNSET
+            else _clean_max_output(max_output_tokens)
         ),
         imported_models=entries,
     )

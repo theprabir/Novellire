@@ -116,6 +116,34 @@ def test_a_connection_can_be_added_changed_and_removed(client: TestClient) -> No
     assert removed.json()["active_provider_id"] is None
 
 
+def test_a_connection_limit_can_be_cleared(client: TestClient) -> None:
+    added = add_connection(client)
+    connection = added["providers"][0]
+    assert connection["max_output_tokens"] is None
+
+    set_limit = client.patch(
+        f"/api/models/providers/{connection['provider_id']}",
+        json={"max_output_tokens": 2048},
+    )
+    assert set_limit.status_code == 200
+    assert set_limit.json()["providers"][0]["max_output_tokens"] == 2048
+
+    # Leaving the field out keeps the saved limit.
+    kept = client.patch(
+        f"/api/models/providers/{connection['provider_id']}",
+        json={"name": "Renamed"},
+    )
+    assert kept.status_code == 200
+    assert kept.json()["providers"][0]["max_output_tokens"] == 2048
+
+    cleared = client.patch(
+        f"/api/models/providers/{connection['provider_id']}",
+        json={"max_output_tokens": None},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["providers"][0]["max_output_tokens"] is None
+
+
 def test_the_key_is_never_returned_and_can_be_cleared(
     client: TestClient, tmp_data_dir: Path
 ) -> None:

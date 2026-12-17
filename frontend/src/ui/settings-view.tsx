@@ -93,7 +93,7 @@ function editFormFor(profile: ModelProfile): EditForm {
     apiKey: "",
     chargesMoney: profile.charges_money,
     temperature: String(profile.temperature),
-    maxOutput: String(profile.max_output_tokens),
+    maxOutput: profile.max_output_tokens === null ? "" : String(profile.max_output_tokens),
   };
 }
 
@@ -551,7 +551,7 @@ export function SettingsView() {
         base_url: editForm.baseUrl.trim(),
         charges_money: editForm.chargesMoney,
         temperature: numberOr(editForm.temperature, 0.7),
-        max_output_tokens: Math.round(numberOr(editForm.maxOutput, 2048)),
+        max_output_tokens: editForm.maxOutput.trim() === "" ? null : Math.round(Number(editForm.maxOutput)),
         ...(editForm.apiKey.trim() === "" ? {} : { api_key: editForm.apiKey.trim() }),
       });
       adopt(updated);

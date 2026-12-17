@@ -336,7 +336,7 @@ class ModelProfileSummary(BaseModel):
     model: str
     charges_money: bool = Field(description="The author marked this connection as paid.")
     temperature: float
-    max_output_tokens: int
+    max_output_tokens: int | None
     has_api_key: bool
     configured: bool
     models: list[ImportedModelSummary] = Field(default_factory=list)
@@ -416,7 +416,7 @@ class ProviderCreateRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=400)
     charges_money: bool | None = None
     temperature: float = Field(default=0.7, ge=0, le=2)
-    max_output_tokens: int = Field(default=2048, ge=1, le=32000)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=32000)
     models: list[ModelImportRequest] = Field(default_factory=list)
 
 
@@ -468,7 +468,12 @@ class ProviderUpdateRequest(BaseModel):
     )
     charges_money: bool | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
-    max_output_tokens: int | None = Field(default=None, ge=1, le=32000)
+    max_output_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        le=32000,
+        description="Omit to keep the saved limit, or send null to clear it.",
+    )
 
 
 class RoutingUpdateRequest(BaseModel):

@@ -142,9 +142,10 @@ async def stream_completion(
         "messages": messages,
         "stream": True,
         "temperature": profile.temperature,
-        "max_tokens": profile.max_output_tokens,
         **_direct_answer_fields(profile),
     }
+    if profile.max_output_tokens is not None:
+        payload["max_tokens"] = profile.max_output_tokens
     timeout = httpx.Timeout(connect=10.0, read=READ_TIMEOUT_SECONDS, write=30.0, pool=10.0)
 
     try:

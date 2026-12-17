@@ -630,7 +630,7 @@ export interface ModelProfile {
   model: string;
   charges_money: boolean;
   temperature: number;
-  max_output_tokens: number;
+  max_output_tokens: number | null;
   has_api_key: boolean;
   configured: boolean;
   models?: ImportedModelSummary[];
@@ -731,7 +731,7 @@ export interface ProviderInput {
   api_key?: string | null;
   charges_money?: boolean;
   temperature?: number;
-  max_output_tokens?: number;
+  max_output_tokens?: number | null;
   models?: ModelImportInput[];
 }
 
@@ -750,7 +750,7 @@ export interface ProviderUpdateInput {
   api_key?: string | null;
   charges_money?: boolean;
   temperature?: number;
-  max_output_tokens?: number;
+  max_output_tokens?: number | null;
 }
 
 export interface RoutingInput {
