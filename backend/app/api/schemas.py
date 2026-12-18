@@ -74,6 +74,10 @@ class ProjectSettingsSummary(BaseModel):
     settings_version: int
     editor_notes: str | None = None
     author_name: str | None = None
+    min_word_count: int | None = None
+    max_word_count: int | None = None
+    min_chapter_count: int | None = None
+    max_chapter_count: int | None = None
 
 
 class ProjectLayoutSummary(BaseModel):
@@ -128,6 +132,10 @@ class InitialiseProjectRequest(BaseModel):
         max_length=120,
         description="Novel title. Defaults to the folder name when omitted.",
     )
+    min_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    max_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    min_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
+    max_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
 
 
 class UpdateProjectSettingsRequest(BaseModel):
@@ -135,6 +143,10 @@ class UpdateProjectSettingsRequest(BaseModel):
 
     editor_notes: str | None = Field(default=None, max_length=4000)
     author_name: str | None = Field(default=None, max_length=200)
+    min_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    max_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    min_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
+    max_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
 
 
 class ShutdownResponse(BaseModel):
@@ -558,6 +570,13 @@ class WorkflowRunSummary(BaseModel):
     research_sources: list[ResearchSourceSummary] = Field(default_factory=list)
     research_notes: list[ResearchNoteSummary] = Field(default_factory=list)
     problem: str | None = Field(default=None, description="A plain reason when a step failed.")
+    warning: str | None = Field(
+        default=None, description="A plain caution about the stored result, such as a short draft."
+    )
+    has_previous: bool = Field(
+        default=False,
+        description="True when earlier step results are saved and can be restored.",
+    )
     started_at: datetime
     completed_at: datetime | None = None
 

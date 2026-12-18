@@ -12,7 +12,13 @@ import { useChapterWorkflow } from "../hooks/use-workflow.ts";
 import type { ChapterRecord } from "../services/client.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
-import { ApprovalPanel, RevisionsPanel, RunPanel, valueOf } from "./run-panels.tsx";
+import {
+  ApprovalPanel,
+  RevisionsPanel,
+  RunPanel,
+  StepPanels,
+  valueOf,
+} from "./run-panels.tsx";
 
 function ApprovedChapter({ chapter }: { chapter: ChapterRecord }) {
   const draftCount = chapter.drafts.length;
@@ -187,7 +193,17 @@ export function ChapterView({
               onCancel={() => void workflow.cancel()}
             />
 
-            <RevisionsPanel run={run} />
+            <RevisionsPanel
+              run={run}
+              busy={workflow.busy}
+              onRestore={() => void workflow.restore()}
+            />
+
+            {run.warning ? (
+              <p className="notice notice--warning" role="alert">
+                {run.warning}
+              </p>
+            ) : null}
 
             {waiting === "outline_approval" ? (
               <ApprovalPanel
@@ -211,14 +227,24 @@ export function ChapterView({
               />
             ) : null}
 
-            {run.status !== "completed" &&
-              run.steps
-                .filter((step) => step.output)
-                .map((step) => (
-                  <Panel key={step.step_key} title={step.title} className="panel--wide">
-                    <MarkdownText text={step.output ?? ""} />
-                  </Panel>
-                ))}
+            {run.status !== "completed" ? (
+              <StepPanels
+                run={run}
+                steps={run.steps.filter(
+                  (step) =>
+                    step.output || step.status === "running" || step.status === "failed",
+                )}
+                activeKey={
+                  waiting === "outline_approval"
+                    ? "chapter_outline"
+                    : waiting === "approval"
+                      ? "chapter_draft"
+                      : null
+                }
+                onRegenerate={(stepKey) => void workflow.regenerate(stepKey)}
+                regenerateBusy={workflow.busy}
+              />
+            ) : null}
           </>
         ) : null}
 

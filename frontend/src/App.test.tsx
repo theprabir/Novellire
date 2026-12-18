@@ -76,6 +76,8 @@ function developmentRun(overrides: Partial<api.WorkflowRun> = {}): api.WorkflowR
     research_sources: [],
     research_notes: [],
     problem: null,
+    warning: null,
+    has_previous: false,
     started_at: "2026-01-01T12:00:00Z",
     completed_at: null,
     ...overrides,
@@ -245,7 +247,15 @@ const PROJECT: api.ProjectResponse = {
     settings: ".novellire/settings.json",
     documents: ["StoryBible", "Chapters"],
   },
-  settings: { settings_version: 1, editor_notes: null, author_name: null },
+  settings: {
+    settings_version: 1,
+    editor_notes: null,
+    author_name: null,
+    min_word_count: null,
+    max_word_count: null,
+    min_chapter_count: null,
+    max_chapter_count: null,
+  },
 };
 
 const EMPTY_FOLDER: api.ProjectFolderInspection = {
@@ -682,9 +692,21 @@ describe("App shell", () => {
 
     render(<App />);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Create novel here" }));
+    await userEvent.type(await screen.findByLabelText("Minimum word count"), "80000");
+    await userEvent.type(screen.getByLabelText("Maximum word count"), "100000");
+    await userEvent.type(screen.getByLabelText("Minimum chapter count"), "12");
+    await userEvent.type(screen.getByLabelText("Maximum chapter count"), "14");
+    await userEvent.click(screen.getByRole("button", { name: "Create novel here" }));
 
     await waitFor(() => expect(api.createNovel).toHaveBeenCalledTimes(1));
+    expect(api.createNovel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        minWordCount: 80000,
+        maxWordCount: 100000,
+        minChapterCount: 12,
+        maxChapterCount: 14,
+      }),
+    );
     expect((await screen.findAllByText("The Silent Witness")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
   });
@@ -1531,6 +1553,9 @@ describe("App shell", () => {
     await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await userEvent.click(screen.getByRole("button", { name: "Editorial review" }));
     expect(await screen.findByText(/Review another chapter/)).toBeInTheDocument();
+    // Step panels start collapsed; the author opens the heading to read it.
+    expect(screen.queryByText(/Mara finds the diary wet/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Proofreading" }));
     expect(screen.getByText(/Mara finds the diary wet/)).toBeInTheDocument();
   });
 
@@ -1699,7 +1724,10 @@ describe("App shell", () => {
   it("saves the author name for the manuscript title page", async () => {
     const savedProject: api.ProjectResponse = {
       ...PROJECT,
-      settings: { settings_version: 1, editor_notes: null, author_name: "Elin Marek" },
+      settings: {
+        ...PROJECT.settings,
+        author_name: "Elin Marek",
+      },
     };
     vi.mocked(api.fetchProject)
       .mockResolvedValueOnce(PROJECT)
@@ -1713,22 +1741,29 @@ describe("App shell", () => {
     const field = await screen.findByLabelText("Author name on the title page");
     expect(field).toHaveValue("");
     await userEvent.type(field, "Elin Marek");
-    await userEvent.click(screen.getByRole("button", { name: "Save author name" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save novel settings" }));
 
     await waitFor(() =>
       expect(api.updateProjectSettings).toHaveBeenCalledWith({
         editor_notes: null,
         author_name: "Elin Marek",
+        minWordCount: null,
+        maxWordCount: null,
+        minChapterCount: null,
+        maxChapterCount: null,
       }),
     );
-    expect(await screen.findByText("Author name saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Novel settings saved.")).toBeInTheDocument();
     expect(screen.getByLabelText("Author name on the title page")).toHaveValue("Elin Marek");
   });
 
   it("updates the author field when reloaded settings carry a new name", async () => {
     const reloadedProject: api.ProjectResponse = {
       ...PROJECT,
-      settings: { settings_version: 1, editor_notes: null, author_name: "E. Marek" },
+      settings: {
+        ...PROJECT.settings,
+        author_name: "E. Marek",
+      },
     };
     vi.mocked(api.fetchProject)
       .mockResolvedValueOnce(PROJECT)
@@ -1741,9 +1776,9 @@ describe("App shell", () => {
     const field = await screen.findByLabelText("Author name on the title page");
     expect(field).toHaveValue("");
     await userEvent.type(field, "Elin Marek");
-    await userEvent.click(screen.getByRole("button", { name: "Save author name" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save novel settings" }));
 
-    expect(await screen.findByText("Author name saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Novel settings saved.")).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByLabelText("Author name on the title page")).toHaveValue("E. Marek"),
     );

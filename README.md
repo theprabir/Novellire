@@ -88,7 +88,7 @@ Replace the placeholders below with real screenshots.
 
 ## Requirements
 
-- Windows 11 is the primary target. macOS and Linux are also supported by the code.
+- Windows 10/11 (x64) is the primary target. macOS and Linux are also supported by the code.
 - Python 3.11 or later.
 - Node.js 22.12 or later (Node 24 is recommended).
 - A local terminal and a default browser.

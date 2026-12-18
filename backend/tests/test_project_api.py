@@ -176,3 +176,42 @@ def test_shifted_settings_are_reported_for_an_unopened_folder(tmp_path: Path) ->
     assert body["exists"] is False
     assert body["is_project"] is False
     assert not target.exists()
+
+
+def test_settings_limits_are_saved_and_validated(app_client: TestClient) -> None:
+    created = app_client.post(
+        "/api/project/initialise",
+        json={
+            "name": "Limited Novel",
+            "min_word_count": 80000,
+            "max_word_count": 100000,
+            "min_chapter_count": 12,
+            "max_chapter_count": 12,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["settings"]["min_word_count"] == 80000
+    assert created.json()["settings"]["min_chapter_count"] == 12
+    assert created.json()["settings"]["max_chapter_count"] == 12
+
+    updated = app_client.put(
+        "/api/project/settings",
+        json={
+            "min_word_count": 50000,
+            "max_word_count": 90000,
+            "min_chapter_count": 10,
+            "max_chapter_count": 15,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["settings"]["max_word_count"] == 90000
+    assert updated.json()["settings"]["max_chapter_count"] == 15
+
+    bad = app_client.put(
+        "/api/project/settings",
+        json={"min_word_count": 90000, "max_word_count": 50000},
+    )
+    assert bad.status_code == 400
+    assert "minimum word count" in bad.json()["error"]["message"].lower()
+    # The saved limits are unchanged after a refused update.
+    assert app_client.get("/api/project").json()["settings"]["min_word_count"] == 50000

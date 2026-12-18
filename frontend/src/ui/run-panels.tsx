@@ -1,9 +1,10 @@
 /** Panels all guided-workflow screens share. */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import type { WorkflowRun } from "../services/client.ts";
-import { Panel } from "./panel.tsx";
+import type { WorkflowRun, WorkflowStep } from "../services/client.ts";
+import { MarkdownText } from "./markdown.tsx";
+import { CollapsiblePanel, Panel } from "./panel.tsx";
 
 export const STATUS_LABEL: Record<string, string> = {
   running: "Working",
@@ -101,19 +102,121 @@ export function RunPanel({ run, busy, onRetry, onCancel, children }: RunPanelPro
   );
 }
 
+interface RevisionsPanelProps {
+  run: WorkflowRun;
+  busy?: boolean;
+  onRestore?: () => void;
+}
+
 /** The author's change requests, shown while they apply to the stored steps. */
-export function RevisionsPanel({ run }: { run: WorkflowRun }) {
-  if (run.revisions.length === 0) return null;
+export function RevisionsPanel({ run, busy, onRestore }: RevisionsPanelProps) {
+  if (run.revisions.length === 0 && !run.has_previous) return null;
   return (
     <Panel title="Your change requests">
-      <ul className="facts">
-        {run.revisions.map((item) => (
-          <li key={item}>
-            <span className="facts__value">{item}</span>
-          </li>
-        ))}
-      </ul>
+      {run.revisions.length > 0 ? (
+        <ul className="facts">
+          {run.revisions.map((item) => (
+            <li key={item}>
+              <span className="facts__value">{item}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {run.has_previous && onRestore ? (
+        <div className="panel__actions">
+          <p className="muted">
+            The previous version of this work is saved. Restore it if the rewrite is worse.
+          </p>
+          <button
+            type="button"
+            className="button button--small"
+            onClick={onRestore}
+            disabled={busy}
+          >
+            {busy ? "Restoring…" : "Restore previous version"}
+          </button>
+        </div>
+      ) : null}
     </Panel>
+  );
+}
+
+const APPROVAL_STEPS = new Set(["approval", "outline_approval"]);
+
+interface StepPanelsProps {
+  run: WorkflowRun;
+  steps: WorkflowStep[];
+  /** The step to keep open while the run waits for the author. */
+  activeKey?: string | null;
+  onRegenerate?: (stepKey: string) => void;
+  regenerateBusy?: boolean;
+}
+
+/**
+ * Stored step results as collapsible panels. Only the active working step is
+ * open by default; the author can open any heading to read it.
+ */
+export function StepPanels({
+  run,
+  steps,
+  activeKey,
+  onRegenerate,
+  regenerateBusy,
+}: StepPanelsProps) {
+  const running = steps.find((step) => step.status === "running")?.step_key ?? null;
+  const failed = steps.find((step) => step.status === "failed")?.step_key ?? null;
+  const autoKey = activeKey ?? running ?? failed;
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const seenAuto = useRef<string | null>(autoKey);
+  if (seenAuto.current !== autoKey) {
+    seenAuto.current = autoKey;
+    if (Object.keys(toggled).length > 0) setToggled({});
+  }
+  const canRegenerate =
+    !!onRegenerate &&
+    (run.status === "waiting_author" || run.status === "failed" || run.status === "cancelled");
+
+  return (
+    <>
+      {steps.map((step) => {
+        const open = toggled[step.step_key] ?? step.step_key === autoKey;
+        return (
+          <CollapsiblePanel
+            key={step.step_key}
+            title={step.title}
+            className="panel--wide"
+            open={open}
+            onToggle={() =>
+              setToggled((previous) => ({ ...previous, [step.step_key]: !open }))
+            }
+          >
+            {step.output ? <MarkdownText text={step.output} /> : null}
+            {step.status === "running" ? (
+              <p className="muted" role="status">
+                Novellire is writing this step. The text appears here when the step is done.
+              </p>
+            ) : null}
+            {step.status === "failed" && step.error ? (
+              <p className="notice notice--error" role="alert">
+                {step.error}
+              </p>
+            ) : null}
+            {canRegenerate && !APPROVAL_STEPS.has(step.step_key) ? (
+              <div className="panel__actions">
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => onRegenerate?.(step.step_key)}
+                  disabled={regenerateBusy}
+                >
+                  {regenerateBusy ? "Starting…" : "Write this step again"}
+                </button>
+              </div>
+            ) : null}
+          </CollapsiblePanel>
+        );
+      })}
+    </>
   );
 }
 

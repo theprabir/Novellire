@@ -232,6 +232,39 @@ button {
   width: 100%;
 }
 
+.panel__header--toggle {
+  gap: 0;
+}
+
+.panel__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.panel__toggle:hover .panel__title {
+  color: var(--accent);
+}
+
+.panel__chevron {
+  flex: none;
+  width: 1rem;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+}
+
+.notice--warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .section {
   display: flex;
   flex-direction: column;

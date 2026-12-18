@@ -12,8 +12,57 @@ import { Panel } from "./panel.tsx";
 
 interface NovelWelcomeProps {
   busy: boolean;
-  onCreate: (options: { folder?: string; name?: string }) => Promise<void>;
+  onCreate: (options: {
+    folder?: string;
+    name?: string;
+    minWordCount?: number | null;
+    maxWordCount?: number | null;
+    minChapterCount?: number | null;
+    maxChapterCount?: number | null;
+  }) => Promise<void>;
   onOpen: (folder?: string) => Promise<void>;
+}
+
+interface LimitsForm {
+  minWords: string;
+  maxWords: string;
+  minChapters: string;
+  maxChapters: string;
+}
+
+function parseCount(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number.parseInt(trimmed, 10);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function checkLimits(form: LimitsForm): { problem: string | null; values: {
+  minWordCount: number;
+  maxWordCount: number;
+  minChapterCount: number;
+  maxChapterCount: number;
+} | null } {
+  const minWords = parseCount(form.minWords);
+  const maxWords = parseCount(form.maxWords);
+  const minChapters = parseCount(form.minChapters);
+  const maxChapters = parseCount(form.maxChapters);
+  if (minWords === null || maxWords === null || minChapters === null || maxChapters === null) {
+    return {
+      problem: "Enter the minimum and maximum word count and the minimum and maximum chapter count as whole numbers above zero.",
+      values: null,
+    };
+  }
+  if (minWords > maxWords) {
+    return { problem: "The minimum word count cannot be higher than the maximum word count.", values: null };
+  }
+  if (minChapters > maxChapters) {
+    return { problem: "The minimum chapter count cannot be higher than the maximum chapter count.", values: null };
+  }
+  return {
+    problem: null,
+    values: { minWordCount: minWords, maxWordCount: maxWords, minChapterCount: minChapters, maxChapterCount: maxChapters },
+  };
 }
 
 function describeFolder(inspection: ProjectFolderInspection): string {
@@ -36,6 +85,12 @@ function describeFolder(inspection: ProjectFolderInspection): string {
 export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
   const [folder, setFolder] = useState("");
   const [name, setName] = useState("");
+  const [limits, setLimits] = useState<LimitsForm>({
+    minWords: "",
+    maxWords: "",
+    minChapters: "",
+    maxChapters: "",
+  });
   const [inspection, setInspection] = useState<ProjectFolderInspection | null>(null);
   const [checking, setChecking] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
@@ -82,6 +137,8 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
   const canOpen = inspection?.is_project === true && !inspection.locked;
   const canCreate = inspection !== null && !inspection.is_project && !inspection.locked;
   const working = busy || checking;
+  const checkedLimits = checkLimits(limits);
+  const createReady = canCreate && checkedLimits.values !== null;
 
   return (
     <Panel
@@ -144,12 +201,95 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
         />
       </div>
 
+      <div className="field">
+        <p className="field__label">Length and chapter plan</p>
+        <p className="field__hint">
+          Novellire uses these limits while it plans and writes the novel. If both chapter
+          numbers are the same, the novel will have exactly that many chapters.
+        </p>
+        <div className="grid">
+          <div className="field">
+            <label className="field__label" htmlFor="novel-min-words">
+              Minimum word count
+            </label>
+            <input
+              id="novel-min-words"
+              className="input"
+              type="number"
+              min={1}
+              value={limits.minWords}
+              placeholder="e.g. 80000"
+              onChange={(event) =>
+                setLimits({ ...limits, minWords: event.target.value })
+              }
+              disabled={busy}
+            />
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="novel-max-words">
+              Maximum word count
+            </label>
+            <input
+              id="novel-max-words"
+              className="input"
+              type="number"
+              min={1}
+              value={limits.maxWords}
+              placeholder="e.g. 100000"
+              onChange={(event) =>
+                setLimits({ ...limits, maxWords: event.target.value })
+              }
+              disabled={busy}
+            />
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="novel-min-chapters">
+              Minimum chapter count
+            </label>
+            <input
+              id="novel-min-chapters"
+              className="input"
+              type="number"
+              min={1}
+              value={limits.minChapters}
+              placeholder="e.g. 12"
+              onChange={(event) =>
+                setLimits({ ...limits, minChapters: event.target.value })
+              }
+              disabled={busy}
+            />
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="novel-max-chapters">
+              Maximum chapter count
+            </label>
+            <input
+              id="novel-max-chapters"
+              className="input"
+              type="number"
+              min={1}
+              value={limits.maxChapters}
+              placeholder="e.g. 14"
+              onChange={(event) =>
+                setLimits({ ...limits, maxChapters: event.target.value })
+              }
+              disabled={busy}
+            />
+          </div>
+        </div>
+        {checkedLimits.problem && (limits.minWords || limits.maxWords || limits.minChapters || limits.maxChapters) ? (
+          <p className="field__hint" role="alert">
+            {checkedLimits.problem}
+          </p>
+        ) : null}
+      </div>
+
       <div className="panel__actions">
         <button
           type="button"
           className="button button--primary"
-          onClick={() => void onCreate({ folder: target, name })}
-          disabled={working || !canCreate}
+          onClick={() => checkedLimits.values && void onCreate({ folder: target, name, ...checkedLimits.values })}
+          disabled={working || !createReady}
         >
           {busy ? "Working…" : "Create novel here"}
         </button>

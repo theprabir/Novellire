@@ -29,6 +29,76 @@ def _brief(idea: str, genre: str, tone: str, notes: str) -> str:
     return "\n\n".join(lines)
 
 
+def novel_targets(data: dict[str, Any]) -> str:
+    """The author's word-count and chapter-count requirements, as prompt text."""
+
+    min_words = data.get("min_word_count")
+    max_words = data.get("max_word_count")
+    min_chapters = data.get("min_chapter_count")
+    max_chapters = data.get("max_chapter_count")
+    lines: list[str] = []
+    if isinstance(min_words, int) and isinstance(max_words, int):
+        if min_words == max_words:
+            lines.append(f"The finished novel must be exactly {min_words:,} words long.")
+        else:
+            lines.append(
+                f"The finished novel must be between {min_words:,} and {max_words:,} "
+                "words long."
+            )
+    elif isinstance(min_words, int):
+        lines.append(f"The finished novel must be at least {min_words:,} words long.")
+    elif isinstance(max_words, int):
+        lines.append(f"The finished novel must be at most {max_words:,} words long.")
+    if isinstance(min_chapters, int) and isinstance(max_chapters, int):
+        if min_chapters == max_chapters:
+            lines.append(
+                f"The novel must have exactly {min_chapters} chapters. Write exactly "
+                f"{min_chapters} chapter blocks, numbered 1 to {min_chapters}, no more "
+                "and no fewer."
+            )
+        else:
+            lines.append(
+                f"The novel must have between {min_chapters} and {max_chapters} chapters."
+            )
+    elif isinstance(min_chapters, int):
+        lines.append(f"The novel must have at least {min_chapters} chapters.")
+    elif isinstance(max_chapters, int):
+        lines.append(f"The novel must have at most {max_chapters} chapters.")
+    if not lines:
+        return ""
+    body = "\n".join(f"- {line}" for line in lines)
+    return "Author's length and structure requirements (follow them strictly):\n" + body
+
+
+def _chapter_length_note(data: dict[str, Any], *, outline: bool = False) -> str:
+    """A strong length requirement for one chapter, when a minimum is known."""
+
+    floor = data.get("chapter_min_words")
+    goal = data.get("chapter_goal_words")
+    if not isinstance(floor, int) or floor <= 0:
+        return ""
+    goal_text = (
+        f" (aim for about {goal:,} words)"
+        if isinstance(goal, int) and goal > floor
+        else ""
+    )
+    if outline:
+        return (
+            f" Length requirement: the finished chapter must be at least {floor:,} words"
+            f"{goal_text}. Plan enough scenes with enough story material to support a "
+            "chapter of that length."
+        )
+    return (
+        f" Length requirement: this chapter must be at least {floor:,} words{goal_text}. "
+        "This minimum is strict, not a suggestion. Develop every scene in the approved "
+        "outline with full dialogue, sensory detail, interior thought and action. Do not "
+        "summarise scenes, do not skip ahead, and do not stop early at 2,000 to 3,000 "
+        f"words. Keep writing until the chapter reaches at least {floor:,} words, then end "
+        "at a natural chapter ending. Before you finish, count the words you have written "
+        "and expand any scene that is too thin."
+    )
+
+
 def _source_block(sources: list[dict[str, Any]], notes: list[dict[str, Any]]) -> str:
     if not sources and not notes:
         return ""
@@ -79,17 +149,22 @@ def concept_messages(
     direction: str,
     brainstorm: str,
     revisions: list[str],
+    targets: str = "",
 ) -> list[dict[str, str]]:
     parts = [
         _brief(idea, genre, tone, notes),
         f"The author chose this direction:\n{direction}",
         f"All brainstormed options, for reference:\n{brainstorm}",
+    ]
+    if targets:
+        parts.append(targets)
+    parts.append(
         "Task: develop the chosen direction into one coherent story concept. Use these "
         "headings, in this order: Title, Logline, Premise, Central conflict, Protagonist, "
         "Opposition, Stakes, Themes, Genre and tone, What makes it distinct, Planned "
         "ending. The logline is one sentence. The planned ending must be a real ending, "
         "not a promise of one.",
-    ]
+    )
     if revisions:
         asks = "\n".join(f"- {item}" for item in revisions)
         parts.append(
@@ -296,6 +371,9 @@ def _revision_note(data: dict[str, Any], what: str) -> str:
 
 def master_plot_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = [_bible_block(data)]
+    targets = novel_targets(data)
+    if targets:
+        parts.append(targets)
     parts.append(
         "Task: write the master plot for this novel from the approved Story Bible. "
         "Cover the acts in order and, for each major plot point, use exactly this format:\n\n"
@@ -305,8 +383,9 @@ def master_plot_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "Sequence numbers the plot points inside their act, from 1. Chapter is your "
         "planned chapter for the point, or 0 when you cannot place it yet. Characters "
         "lists the character names involved. Use only characters, places and rules "
-        "from the Story Bible. End with a short paragraph on the central conflict and "
-        "the planned ending."
+        "from the Story Bible. Keep every chapter number inside the chapter count the "
+        "author requires. End with a short paragraph on the central conflict and the "
+        "planned ending."
     )
     note = _revision_note(data, "the plot")
     if note:
@@ -398,12 +477,27 @@ def chapters_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs"),
     ]
     planned = _planned_chapter_count(str(data.get("master_plot") or ""))
-    count_line = (
-        f"The master plot plans {planned} chapters. Write exactly {planned} blocks, "
-        f"numbered 1 to {planned}, and do not stop early.\n\n"
-        if planned and planned > 1
-        else ""
-    )
+    min_c = data.get("min_chapter_count")
+    max_c = data.get("max_chapter_count")
+    if isinstance(min_c, int) and isinstance(max_c, int) and min_c == max_c:
+        count_line = (
+            f"The author requires exactly {min_c} chapters. Write exactly {min_c} blocks, "
+            f"numbered 1 to {min_c}, no more and no fewer. Do not stop early.\n\n"
+        )
+    elif isinstance(min_c, int) or isinstance(max_c, int):
+        low = min_c if isinstance(min_c, int) else 1
+        high = max_c if isinstance(max_c, int) else (planned or low)
+        count_line = (
+            f"The author requires between {low} and {high} chapters. Write {low} to "
+            f"{high} blocks, numbered 1 upward. Do not stop early.\n\n"
+        )
+    else:
+        count_line = (
+            f"The master plot plans {planned} chapters. Write exactly {planned} blocks, "
+            f"numbered 1 to {planned}, and do not stop early.\n\n"
+            if planned and planned > 1
+            else ""
+        )
     parts.append(
         "Task: write the chapter outlines for the whole novel, in chapter order. "
         f"{count_line}"
@@ -432,9 +526,13 @@ def plot_validation_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         _bible_block(data),
         _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs", "chapters"),
     ]
+    targets = novel_targets(data)
+    if targets:
+        parts.append(targets)
     parts.append(
         "Task: validate this plot plan as an independent reviewer. Do not rewrite "
-        "the plan. Check: does every Story Bible character arc appear, does every "
+        "the plan. Check: does the number of chapter outlines match the author's "
+        "chapter count requirement, does every Story Bible character arc appear, does every "
         "clue resolve, do the timeline dates agree, does each chapter serve the "
         "master plot, are stakes and pacing sustainable, and does the ending earn "
         "itself? Write one numbered finding per problem with a severity of "
@@ -464,6 +562,7 @@ def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "Conflict: <>\nNew information: <>\nOutcome: <>\nTransition: <>\n\n"
         "Repeat with Scene 2, Scene 3 and so on. Keep every scene tied to the "
         "approved outline. Do not write the chapter prose."
+        + _chapter_length_note(data, outline=True)
     )
     note = _revision_note({**data, "revisions": data.get("outline_revisions")}, "the outline")
     if note:
@@ -480,9 +579,9 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     if outline:
         parts.append(f"The approved detailed outline. Follow it scene by scene:\n{outline}")
     target = data.get("word_count_target")
-    length_hint = (
-        f" Aim for about {target} words." if isinstance(target, int) and target > 0 else ""
-    )
+    length_hint = _chapter_length_note(data)
+    if not length_hint and isinstance(target, int) and target > 0:
+        length_hint = _chapter_length_note({"chapter_min_words": target})
     parts.append(
         f"Task: write the complete draft of chapter "
         f"{data.get('chapter_number') or '?'}.{length_hint} "
@@ -491,6 +590,14 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "the tense of the Story Bible. Keep mystery information boundaries: a "
         "character must not know what they have not learned yet."
     )
+    retry = data.get("length_retry")
+    if isinstance(retry, dict):
+        parts.append(
+            f"Your previous draft was only {retry.get('words')} words, below the required "
+            f"minimum of {retry.get('minimum')} words. Write the chapter again from the start "
+            f"and make it at least {retry.get('minimum')} words long. Expand every scene with "
+            "full dialogue, description and interior thought instead of summarising it."
+        )
     note = _revision_note(data, "the draft")
     if note:
         parts.append(note)
@@ -720,6 +827,9 @@ def whole_novel_review_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         f"The novel has {count} approved chapter(s). "
         if isinstance(count, int) and count > 0 else ""
     )
+    targets = novel_targets(data)
+    if targets:
+        parts.append(targets)
     parts.append(
         "Task: review the finished novel as a whole. " + count_text +
         "Check the overall plot, character arcs and endings, narrative "
@@ -761,6 +871,7 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
             direction=str(data.get("direction") or ""),
             brainstorm=str(data.get("brainstorm") or ""),
             revisions=[str(item) for item in data.get("revisions") or []],
+            targets=novel_targets(data),
         )
     if step_key == "critique":
         return critique_messages(str(data.get("concept") or ""))
@@ -834,6 +945,7 @@ __all__ = [
     "memory_update_messages",
     "messages_for_step",
     "more_facts",
+    "novel_targets",
     "mystery_messages",
     "overview_messages",
     "plot_timeline_messages",

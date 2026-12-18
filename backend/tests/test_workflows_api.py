@@ -1204,3 +1204,163 @@ def test_editorial_roles_are_available(client: TestClient) -> None:
     assert roles["character"]["available"] is True
     assert roles["style"]["available"] is True
     assert roles["proofreading"]["available"] is True
+
+
+def save_limits(
+    client: TestClient,
+    *,
+    min_words: int | None = None,
+    max_words: int | None = None,
+    min_chapters: int | None = None,
+    max_chapters: int | None = None,
+) -> None:
+    response = client.put(
+        "/api/project/settings",
+        json={
+            "min_word_count": min_words,
+            "max_word_count": max_words,
+            "min_chapter_count": min_chapters,
+            "max_chapter_count": max_chapters,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+def chapter_prompt(client_prompts: list[list[dict[str, str]]], needle: str) -> str:
+    return next(
+        prompt[-1]["content"]
+        for prompt in client_prompts
+        if needle in prompt[-1]["content"].lower()
+    )
+
+
+def test_exact_chapter_limits_are_passed_to_the_plot_and_enforced(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    save_limits(app_client, min_words=6000, max_words=8000, min_chapters=2, max_chapters=2)
+    approve_bible(app_client)
+    run = start_plot(app_client)
+    waiting_at(app_client, run["run_id"], "approval")
+
+    outlines = chapter_prompt(fake_model.prompts, "write the chapter outlines for the whole novel")
+    assert "exactly 2 chapters" in outlines
+    master = chapter_prompt(fake_model.prompts, "write the master plot for this novel")
+    assert "exactly 2 chapters" in master
+
+    approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    # A chapter outside the exact chapter plan cannot start.
+    beyond = app_client.post("/api/workflows/chapter/start", json={"chapter_number": 3})
+    assert beyond.status_code == 409
+    assert "exactly 2 chapters" in beyond.json()["error"]["message"]
+
+
+def test_plot_chapter_count_must_match_the_author_range(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    save_limits(app_client, min_chapters=3, max_chapters=4)
+    approve_bible(app_client)
+    run = start_plot(app_client)
+    waiting_at(app_client, run["run_id"], "approval")
+
+    outlines = chapter_prompt(fake_model.prompts, "write the chapter outlines for the whole novel")
+    assert "between 3 and 4 chapters" in outlines
+
+    refused = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert refused.status_code == 409
+    assert "2 chapter" in refused.json()["error"]["message"]
+    assert app_client.get("/api/workflows/plot").json()["plot"] is None
+
+
+def test_a_single_step_can_be_written_again_without_rerunning_the_stage(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(app_client, run["run_id"], "approval")
+
+    prompts_before = len(fake_model.prompts)
+    response = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/steps/chapter_draft/regenerate"
+    )
+    assert response.status_code == 200, response.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert "Mara climbed" in step(ready, "chapter_draft")["output"]
+    # Only the draft and its memory update ran, not the outline or context.
+    assert len(fake_model.prompts) - prompts_before == 2
+
+    prompts_before = len(fake_model.prompts)
+    response = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/steps/memory_update/regenerate"
+    )
+    assert response.status_code == 200, response.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert step(ready, "memory_update")["status"] == "done"
+    assert len(fake_model.prompts) - prompts_before == 1
+
+
+def test_previous_version_can_be_restored_after_a_change_request(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    original = step(ready, "chapter_draft")["output"]
+
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Make the entry colder."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert ready["has_previous"] is True
+    assert "dawn instead" in step(ready, "chapter_draft")["output"]
+
+    restored = app_client.post(f"/api/workflows/runs/{run['run_id']}/restore")
+    assert restored.status_code == 200, restored.text
+    back = waiting_at(app_client, run["run_id"], "approval")
+    assert step(back, "chapter_draft")["output"] == original
+    assert back["has_previous"] is False
+
+
+def test_repeated_change_notes_are_deduplicated(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    for _ in range(2):
+        response = app_client.post(
+            f"/api/workflows/runs/{run['run_id']}/revise",
+            json={"note": "Open in the lamp room at dawn."},
+        )
+        assert response.status_code == 200, response.text
+        ready = waiting_at(app_client, run["run_id"], "outline_approval")
+    assert ready["revisions"] == ["Open in the lamp room at dawn."]
+
+
+def test_a_short_chapter_draft_is_retried_and_flagged(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1, target=5000)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    prompts_before_approval = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts
+        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+    ]
+    assert prompts_before_approval
+    assert "at least 5,000 words" in prompts_before_approval[0]
+    # One automatic retry after the short draft, then it is kept with a warning.
+    assert len(prompts_before_approval) == 2
+    assert step(ready, "memory_update")["status"] == "skipped"
+    assert ready["warning"] is not None
+    assert "below the required minimum" in ready["warning"]

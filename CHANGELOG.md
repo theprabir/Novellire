@@ -27,6 +27,34 @@ Rules:
 
 ---
 
+## [0.12.2] — Reliable workflows, length plans and foldable step panels
+
+This patch fixes the problems found during the first live novel run. A cut-off answer is no longer saved as a complete step: stream errors, missing end markers and length cuts become clear errors with a short bounded retry. The author can write a single step again, restore the version from before a change request, and change notes no longer pile up. Chapter length is set at project setup with minimum and maximum word counts and chapter counts; the plot and chapters follow them strictly, and a short draft is retried once and flagged before approval. Step results now sit in foldable panels: only the working step opens by default. The version is now 0.12.2.
+
+### Fixed — Workflows and models
+
+- Streamed provider errors (including an error object sent inside the stream), an answer cut by the length limit, and a stream that closes without an end marker now fail the step with a plain message instead of saving cut-off text as done. Temporary connection and stream failures are retried up to two times with a short pause; usage records failed attempts too.
+- One stored step can be written again on its own (`POST /api/workflows/runs/{run_id}/steps/{step_key}/regenerate`). Rewriting a chapter draft also refreshes its memory update; rewriting an outline asks for outline approval again.
+- Before a change request clears stored steps, the engine keeps the previous step texts. `POST /api/workflows/runs/{run_id}/restore` puts them back if the rewrite is worse.
+- Change requests are deduplicated and capped at the latest five, so the prompt does not grow without limit.
+- The story memory update is skipped when a chapter draft is shorter than the chapter minimum, and the approval screen shows a clear warning instead of storing memory from a fragment.
+- Previous approved chapters in the chapter context and whole-novel context are labelled honestly: complete when whole, or the first 6,000 of N characters when shortened.
+
+### Added — Novel length and chapter plan
+
+- Project setup asks for minimum and maximum word counts and minimum and maximum chapter counts. If both chapter counts are equal, the novel must have exactly that many chapters. Limits are saved in the novel's settings and can be changed later in Novel settings.
+- The limits are passed into the concept, master plot, plot validation, chapter outline, chapter draft and whole-novel review prompts. Plot approval refuses a chapter list that does not match the limits, and chapter production refuses a chapter outside the maximum.
+- Chapter drafts receive a strict minimum word requirement. A draft below the minimum is retried once with a length warning; if it is still short, the longer draft is kept and the approval screen shows a warning.
+
+### Changed — Interface
+
+- Step results in every workflow screen are foldable panels that start collapsed. Only the active working step (or the step under review at an approval gate) opens by default; the author can click any heading to read it.
+- A running step shows a panel with a plain status line, and each stored step has a Write this step again button when the run is not active. The change requests panel has a Restore previous version button when an earlier version is saved.
+- Novel settings now edit the author name and the four length limits together, with plain validation.
+- Version files and documentation now report `0.12.2`.
+
+---
+
 ## [0.12.1] — Models & Providers and a calmer writing workspace
 
 This patch makes model management explicit and gives the writing workspace more room. A connection now lists the models the service offers, and only the models the author imports and enables can answer a chat or a writing task. The interface pairs a compact toolbar with a searchable model picker, writing actions, message actions and real approved story context. The version is now 0.12.1.

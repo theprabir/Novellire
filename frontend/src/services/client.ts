@@ -68,6 +68,10 @@ export interface ProjectSettingsSummary {
   settings_version: number;
   editor_notes: string | null;
   author_name: string | null;
+  min_word_count: number | null;
+  max_word_count: number | null;
+  min_chapter_count: number | null;
+  max_chapter_count: number | null;
 }
 
 export interface ProjectResponse {
@@ -244,10 +248,26 @@ export function inspectFolder(folder?: string): Promise<ProjectFolderInspection>
   return request<ProjectFolderInspection>(`/project/inspect${query}`);
 }
 
-export function createNovel(options: { folder?: string; name?: string }): Promise<ProjectResponse> {
+export interface NovelLimitsInput {
+  minWordCount?: number | null;
+  maxWordCount?: number | null;
+  minChapterCount?: number | null;
+  maxChapterCount?: number | null;
+}
+
+export function createNovel(
+  options: { folder?: string; name?: string } & NovelLimitsInput,
+): Promise<ProjectResponse> {
   return request<ProjectResponse>("/project/initialise", {
     method: "POST",
-    body: { folder: options.folder?.trim() || null, name: options.name?.trim() || null },
+    body: {
+      folder: options.folder?.trim() || null,
+      name: options.name?.trim() || null,
+      min_word_count: options.minWordCount ?? null,
+      max_word_count: options.maxWordCount ?? null,
+      min_chapter_count: options.minChapterCount ?? null,
+      max_chapter_count: options.maxChapterCount ?? null,
+    },
   });
 }
 
@@ -263,11 +283,23 @@ export function closeNovel(): Promise<void> {
 }
 
 /** Save the novel's own settings. Both fields are sent, so send the current values for the ones not edited. */
-export function updateProjectSettings(input: {
-  editor_notes: string | null;
-  author_name: string | null;
-}): Promise<ProjectResponse> {
-  return request<ProjectResponse>("/project/settings", { method: "PUT", body: input });
+export function updateProjectSettings(
+  input: {
+    editor_notes: string | null;
+    author_name: string | null;
+  } & NovelLimitsInput,
+): Promise<ProjectResponse> {
+  return request<ProjectResponse>("/project/settings", {
+    method: "PUT",
+    body: {
+      editor_notes: input.editor_notes,
+      author_name: input.author_name,
+      min_word_count: input.minWordCount ?? null,
+      max_word_count: input.maxWordCount ?? null,
+      min_chapter_count: input.minChapterCount ?? null,
+      max_chapter_count: input.maxChapterCount ?? null,
+    },
+  });
 }
 
 // -- backups, export and import ---------------------------------------------
@@ -898,6 +930,8 @@ export interface WorkflowRun {
   research_sources: ResearchSource[];
   research_notes: ResearchNote[];
   problem: string | null;
+  warning: string | null;
+  has_previous: boolean;
   started_at: string;
   completed_at: string | null;
 }
@@ -963,6 +997,19 @@ export function reviseConcept(runId: string, note: string): Promise<WorkflowRun>
 
 export function retryWorkflowRun(runId: string): Promise<WorkflowRun> {
   return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/retry`, {
+    method: "POST",
+  });
+}
+
+export function regenerateWorkflowStep(runId: string, stepKey: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(
+    `/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepKey)}/regenerate`,
+    { method: "POST" },
+  );
+}
+
+export function restoreWorkflowRun(runId: string): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/runs/${encodeURIComponent(runId)}/restore`, {
     method: "POST",
   });
 }

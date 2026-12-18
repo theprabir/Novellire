@@ -429,6 +429,43 @@ async def retry_run(
 
 
 @router.post(
+    "/runs/{run_id}/steps/{step_key}/regenerate",
+    response_model=WorkflowRunSummary,
+    summary="Write one step again",
+)
+async def regenerate_step(
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    run_id: str,
+    step_key: str,
+) -> WorkflowRunSummary:
+    """Write one stored step again without rerunning the other steps."""
+
+    return WorkflowRunSummary(
+        **engine.regenerate_step(
+            project.layout.root, settings.data_dir, run_id, step_key
+        )
+    )
+
+
+@router.post(
+    "/runs/{run_id}/restore",
+    response_model=WorkflowRunSummary,
+    summary="Restore the previous version",
+)
+async def restore_run(
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    run_id: str,
+) -> WorkflowRunSummary:
+    """Put back the step results saved before the last change request."""
+
+    return WorkflowRunSummary(
+        **engine.restore_previous(project.layout.root, settings.data_dir, run_id)
+    )
+
+
+@router.post(
     "/runs/{run_id}/cancel",
     response_model=WorkflowRunSummary,
     summary="Stop a run",

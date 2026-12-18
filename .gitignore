@@ -104,6 +104,8 @@ playwright-report/
 test-results/
 coverage/
 MyNovel/
+TheCartographersAlibi/
+LIVE_TEST_ISSUES.md
 
 # --- Packaging / installer output -------------------------------------------
 installer/out/

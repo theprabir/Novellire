@@ -12,7 +12,7 @@ import type { StoryConcept, WorkflowRun } from "../services/client.ts";
 import { formatDateTime } from "./format.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
-import { STATUS_LABEL, RunPanel, RevisionsPanel } from "./run-panels.tsx";
+import { STATUS_LABEL, RunPanel, RevisionsPanel, StepPanels } from "./run-panels.tsx";
 
 interface WorkflowViewProps {
   projectId: string;
@@ -26,7 +26,9 @@ function stepOutput(run: WorkflowRun, key: string): string {
 /** Every step result, except the brainstorm while its options are on screen. */
 function resultSteps(run: WorkflowRun, waiting: string | null): WorkflowRun["steps"] {
   return run.steps.filter(
-    (step) => step.output && !(step.step_key === "brainstorm" && waiting === "brainstorm"),
+    (step) =>
+      (step.output || step.status === "running" || step.status === "failed") &&
+      !(step.step_key === "brainstorm" && waiting === "brainstorm"),
   );
 }
 
@@ -430,7 +432,11 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
               onCancel={() => void workflow.cancel()}
             />
 
-            <RevisionsPanel run={run} />
+            <RevisionsPanel
+              run={run}
+              busy={workflow.busy}
+              onRestore={() => void workflow.restore()}
+            />
 
             {waiting === "brainstorm" ? (
               <DirectionChoice
@@ -449,11 +455,13 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
               />
             ) : null}
 
-            {resultSteps(run, waiting).map((step) => (
-              <Panel key={step.step_key} title={step.title} className="panel--wide">
-                <MarkdownText text={step.output ?? ""} />
-              </Panel>
-            ))}
+            <StepPanels
+              run={run}
+              steps={resultSteps(run, waiting)}
+              activeKey={waiting === "approval" ? "concept" : null}
+              onRegenerate={(stepKey) => void workflow.regenerate(stepKey)}
+              regenerateBusy={workflow.busy}
+            />
 
             {run.status === "completed" && concept ? <ConceptCard concept={concept} /> : null}
           </>

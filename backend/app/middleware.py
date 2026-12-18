@@ -58,10 +58,17 @@ class LocalOnlyMiddleware:
         if not self.token:
             return True
         headers = Headers(scope=scope)
-        if headers.get("origin") is None:
+        origin = headers.get("origin")
+        if origin is None:
             return True
         supplied = headers.get(LAUNCH_TOKEN_HEADER)
-        return bool(supplied) and secrets.compare_digest(supplied or "", self.token)
+        if supplied and secrets.compare_digest(supplied, self.token):
+            return True
+        # The interface served by this server is the author's own page. A
+        # same-origin request carries this server's host and port in Origin.
+        host = (headers.get("host") or "").strip().lower()
+        authority = origin.split("://", 1)[-1].split("/", 1)[0].lower()
+        return bool(host) and authority == host
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

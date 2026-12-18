@@ -26,6 +26,7 @@ from app.core.app_files import InvalidDataFileError, read_json, write_json_atomi
 from app.projects.errors import (
     ProjectMarkerInvalidError,
     ProjectPathInvalidError,
+    ProjectSettingsInvalidError,
 )
 from app.projects.layout import PROJECT_DIR_NAME, ProjectLayout
 from app.projects.locking import lock_is_active
@@ -88,6 +89,19 @@ def _read_project_settings(layout: ProjectLayout) -> ProjectSettingsDocument:
         ) from exc
 
 
+def _settings_problem(exc: Exception) -> str:
+    """The first plain-language problem from a settings validation error."""
+
+    errors = getattr(exc, "errors", lambda: [])()
+    for error in errors:
+        message = str(error.get("msg") or "")
+        if message.startswith("Value error, "):
+            message = message.removeprefix("Value error, ")
+        if message:
+            return message
+    return ProjectSettingsInvalidError.default_message
+
+
 def project_response(project: OpenProject) -> ProjectResponse:
     layout = project.layout
     settings_document = _read_project_settings(layout)
@@ -98,6 +112,10 @@ def project_response(project: OpenProject) -> ProjectResponse:
             settings_version=settings_document.settings_version,
             editor_notes=settings_document.editor_notes,
             author_name=settings_document.author_name,
+            min_word_count=settings_document.min_word_count,
+            max_word_count=settings_document.max_word_count,
+            min_chapter_count=settings_document.min_chapter_count,
+            max_chapter_count=settings_document.max_chapter_count,
         ),
     )
 
@@ -198,8 +216,17 @@ def initialise_project(
             "No folder was chosen for the new novel.", details={"reason": "no_folder"}
         )
     name = payload.name if payload else None
+    try:
+        settings_document = ProjectSettingsDocument(
+            min_word_count=payload.min_word_count if payload else None,
+            max_word_count=payload.max_word_count if payload else None,
+            min_chapter_count=payload.min_chapter_count if payload else None,
+            max_chapter_count=payload.max_chapter_count if payload else None,
+        )
+    except Exception as exc:
+        raise ProjectSettingsInvalidError(_settings_problem(exc)) from exc
 
-    project = manager.initialise(requested, name)
+    project = manager.initialise(requested, name, settings=settings_document)
     runtime.register_project(project)
     return project_response(project)
 
@@ -230,10 +257,18 @@ def update_settings(
 
     layout = project.layout
     current = _read_project_settings(layout)
-    updated = current.model_copy(update={
-        "editor_notes": payload.editor_notes,
-        "author_name": payload.author_name,
-    })
+    try:
+        updated = ProjectSettingsDocument.model_validate({
+            **current.model_dump(),
+            "editor_notes": payload.editor_notes,
+            "author_name": payload.author_name,
+            "min_word_count": payload.min_word_count,
+            "max_word_count": payload.max_word_count,
+            "min_chapter_count": payload.min_chapter_count,
+            "max_chapter_count": payload.max_chapter_count,
+        })
+    except Exception as exc:
+        raise ProjectSettingsInvalidError(_settings_problem(exc)) from exc
     write_json_atomic(layout.settings_path, updated.model_dump(mode="json"), overwrite=True)
     return project_response(project)
 

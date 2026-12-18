@@ -72,6 +72,15 @@ class ProjectPathInvalidError(ProjectError):
     default_message = "That location cannot be used as a novel folder."
 
 
+class ProjectSettingsInvalidError(ProjectError):
+    """The settings sent for a novel cannot be used."""
+
+    code = "project_settings_invalid"
+    default_message = (
+        "Those limits cannot be used. Check that the minimum is not higher than the maximum."
+    )
+
+
 class ProjectLockedError(ProjectError):
     """Another Novellire instance already has this project open."""
 

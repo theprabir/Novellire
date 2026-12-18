@@ -72,6 +72,7 @@ from app.models import client as model_client
 from app.models import selection
 from app.models.usage import estimate_tokens, record
 from app.projects.layout import ProjectLayout
+from app.projects.marker import ProjectSettingsDocument
 from app.workflows import prompts
 
 logger = get_logger("workflows")
@@ -239,6 +240,91 @@ def _project_id(root: Path) -> str:
     return ProjectLayout(root=root).require_marker().project_id
 
 
+def _project_settings(root: Path) -> ProjectSettingsDocument:
+    """The novel's own limits, or empty limits when the author has not set any."""
+
+    path = ProjectLayout(root=root).settings_path
+    if not path.is_file():
+        return ProjectSettingsDocument()
+    try:
+        return ProjectSettingsDocument.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        return ProjectSettingsDocument()
+
+
+def _chapter_minimum_words(root: Path, data: dict[str, Any]) -> int | None:
+    """The minimum word count one chapter must reach, when one is set."""
+
+    target = data.get("word_count_target")
+    if isinstance(target, int) and target > 0:
+        return target
+    settings = _project_settings(root)
+    minimum = settings.min_word_count
+    if minimum is None:
+        return None
+    chapters = settings.max_chapter_count or settings.min_chapter_count
+    if chapters and chapters > 0:
+        return max(1, -(-minimum // chapters))
+    return None
+
+
+def _chapter_goal_words(root: Path, data: dict[str, Any]) -> int | None:
+    """A sensible working target for one chapter, above the minimum."""
+
+    floor = _chapter_minimum_words(root, data)
+    target = data.get("word_count_target")
+    if isinstance(target, int) and target > 0:
+        return target
+    settings = _project_settings(root)
+    chapters = settings.max_chapter_count or settings.min_chapter_count
+    if settings.max_word_count is not None and chapters and chapters > 0:
+        goal = round(settings.max_word_count / chapters)
+        return max(floor or 1, goal)
+    if floor:
+        return round(floor * 1.15)
+    return None
+
+
+def _chapter_count_problem(
+    settings: ProjectSettingsDocument, chapters: list[dict[str, Any]]
+) -> str | None:
+    """Plain-language reason the plot's chapter list breaks the author's limit."""
+
+    minimum = settings.min_chapter_count
+    maximum = settings.max_chapter_count
+    if minimum is None and maximum is None:
+        return None
+    numbers = {
+        int(item.get("chapter_number") or 0)
+        for item in chapters
+        if int(item.get("chapter_number") or 0) > 0
+    }
+    count = len(numbers)
+    if minimum is not None and maximum is not None and minimum == maximum:
+        if count != minimum:
+            return (
+                f"The plot plan has {count} chapter outline(s), but this novel must have "
+                f"exactly {minimum} chapters. Ask for changes so the chapter outlines "
+                "match, then approve the plan."
+            )
+        return None
+    low = minimum if minimum is not None else 1
+    high = maximum if maximum is not None else count
+    if count < low or count > high:
+        if minimum is not None and maximum is not None:
+            expected = f"between {minimum} and {maximum} chapters"
+        elif minimum is not None:
+            expected = f"at least {minimum} chapters"
+        else:
+            expected = f"at most {maximum} chapters"
+        return (
+            f"The plot plan has {count} chapter outline(s), but this novel must have "
+            f"{expected}. Ask for changes so the chapter outlines match, then approve "
+            "the plan."
+        )
+    return None
+
+
 def _get_run(root: Path, run_id: str) -> WorkflowRun | None:
     with session_scope(root) as session:
         run = session.get(WorkflowRun, run_id)
@@ -391,9 +477,35 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "research_sources": _research_sources(root),
         "research_notes": _research_notes(root),
         "problem": problem,
+        "warning": _run_warning(root, run, steps),
+        "has_previous": bool(data.get("previous_outputs"))
+        and run.status != STATUS_COMPLETED,
         "started_at": run.started_at,
         "completed_at": run.completed_at,
     }
+
+
+def _run_warning(
+    root: Path, run: WorkflowRun, steps: list[WorkflowStep]
+) -> str | None:
+    """A plain caution about the stored result, such as a short chapter draft."""
+
+    if run.workflow_type != CHAPTER_WORKFLOW_TYPE:
+        return None
+    if run.status != STATUS_WAITING or run.current_step != "approval":
+        return None
+    draft = _text(steps, "chapter_draft")
+    if not draft:
+        return None
+    minimum = _chapter_minimum_words(root, _load_json(run.input_data))
+    words = len(draft.split())
+    if isinstance(minimum, int) and minimum > 0 and words < minimum:
+        return (
+            f"This draft is {words:,} words, below the required minimum of {minimum:,} "
+            "words for this chapter. The story memory was not updated. Ask for changes, or "
+            "write the chapter draft again, before you approve."
+        )
+    return None
 
 
 def concept_dict(concept: StoryConcept) -> dict[str, Any]:
@@ -545,6 +657,11 @@ def latest_plan(root: Path) -> PlotPlanRecord | None:
 
 def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
     data = _load_json(run.input_data)
+    settings = _project_settings(root)
+    data["min_word_count"] = settings.min_word_count
+    data["max_word_count"] = settings.max_word_count
+    data["min_chapter_count"] = settings.min_chapter_count
+    data["max_chapter_count"] = settings.max_chapter_count
     steps = _steps(root, run.run_id)
     for key in (
         "brainstorm", "concept", "critique", "validation",
@@ -604,6 +721,8 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         )
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         data["final_text"] = _text(steps, "chapter_draft")
+        data["chapter_min_words"] = _chapter_minimum_words(root, data)
+        data["chapter_goal_words"] = _chapter_goal_words(root, data)
     if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
         data["novel_context"] = _text(steps, "context")
         data["chapter_count"] = int(data.get("chapter_count") or 0)
@@ -808,35 +927,66 @@ async def _ask_step(
         raise NovellireError(chosen.reason or WorkflowModelError.default_message)
 
     messages = prompts.messages_for_step(step_key, prompt_data)
-    reported = model_client.StreamUsage()
-    parts: list[str] = []
-    async for delta in model_client.stream_completion(profile, messages, reported):
-        parts.append(delta)
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        reported = model_client.StreamUsage()
+        parts: list[str] = []
+        try:
+            async for delta in model_client.stream_completion(profile, messages, reported):
+                parts.append(delta)
+        except model_client.ProviderError as exc:
+            partial = "".join(parts).strip()
+            prompt_tokens = reported.prompt_tokens
+            if prompt_tokens is None:
+                prompt_tokens = sum(
+                    estimate_tokens(message["content"]) for message in messages
+                )
+            completion_tokens = reported.completion_tokens
+            if completion_tokens is None:
+                completion_tokens = estimate_tokens(partial)
+            record(
+                data_dir,
+                role=role,
+                provider_id=profile.provider_id,
+                model=profile.model,
+                outcome="error",
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                estimated=not reported.reported,
+            )
+            retryable = bool(
+                exc.details.get("retryable")
+                or exc.details.get("reason") in ("stream_incomplete", "unreachable")
+            )
+            if attempt < max_attempts and retryable:
+                await asyncio.sleep(min(2.0 * attempt, 5.0))
+                continue
+            raise
 
-    text = "".join(parts).strip()
-    prompt_tokens = reported.prompt_tokens
-    if prompt_tokens is None:
-        prompt_tokens = sum(estimate_tokens(message["content"]) for message in messages)
-    completion_tokens = reported.completion_tokens
-    if completion_tokens is None:
-        completion_tokens = estimate_tokens(text)
-    record(
-        data_dir,
-        role=role,
-        provider_id=profile.provider_id,
-        model=profile.model,
-        outcome="done",
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        estimated=not reported.reported,
-    )
-
-    if not text:
-        raise NovellireError(
-            "The model returned no text for this step. Try again, or choose another "
-            "model in Settings."
+        text = "".join(parts).strip()
+        prompt_tokens = reported.prompt_tokens
+        if prompt_tokens is None:
+            prompt_tokens = sum(estimate_tokens(message["content"]) for message in messages)
+        completion_tokens = reported.completion_tokens
+        if completion_tokens is None:
+            completion_tokens = estimate_tokens(text)
+        record(
+            data_dir,
+            role=role,
+            provider_id=profile.provider_id,
+            model=profile.model,
+            outcome="done",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            estimated=not reported.reported,
         )
-    return text
+
+        if not text:
+            raise NovellireError(
+                "The model returned no text for this step. Try again, or choose another "
+                "model in Settings."
+            )
+        return text
 
 
 def _recheck_is_ready(text: str) -> bool:
@@ -878,6 +1028,26 @@ async def _run_model_step(
     prompt_data = _prompt_data(root, run)
     try:
         text = await _ask_step(data_dir, step.step_key, prompt_data, roles[step.step_key])
+        if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step.step_key == "chapter_draft":
+            minimum = prompt_data.get("chapter_min_words")
+            words = len(text.split())
+            if isinstance(minimum, int) and minimum > 0 and words < minimum:
+                # One automatic retry with a clear length warning; keep the longer draft.
+                first_text, first_words = text, words
+                retry_data = {
+                    **prompt_data,
+                    "length_retry": {"words": words, "minimum": minimum},
+                }
+                try:
+                    second = await _ask_step(
+                        data_dir, step.step_key, retry_data, roles[step.step_key]
+                    )
+                except Exception:
+                    second = ""
+                if second.strip() and len(second.split()) >= first_words:
+                    text = second
+                else:
+                    text = first_text
     except Exception as exc:
         if isinstance(exc, NovellireError):
             message = exc.message
@@ -912,6 +1082,28 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
             if step.step_key not in roles:  # the author's approval
                 _pause(root, run_id)
                 return
+
+            if (
+                run.workflow_type == CHAPTER_WORKFLOW_TYPE
+                and step.step_key == "memory_update"
+            ):
+                chapter_data = _load_json(run.input_data)
+                minimum = _chapter_minimum_words(root, chapter_data)
+                draft = _text(_steps(root, run_id), "chapter_draft")
+                if (
+                    isinstance(minimum, int)
+                    and minimum > 0
+                    and len(draft.split()) < minimum
+                ):
+                    _set_step(
+                        root,
+                        step.step_id,
+                        status=STEP_SKIPPED,
+                        output=None,
+                        error=None,
+                        finished_at=_now(),
+                    )
+                    continue
 
             if step.step_key == "context" and run.workflow_type in (
                 CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE,
@@ -1324,9 +1516,22 @@ def _revise_at_approval(
     if not clean:
         raise WorkflowInputError("Write what should change first.")
     data = _load_json(run.input_data)
-    data[revisions_key] = [*data.get(revisions_key, []), clean[:2000]]
+    history = [str(item) for item in data.get(revisions_key) or []]
+    note_text = clean[:2000]
+    if note_text in history:
+        history.remove(note_text)
+    history.append(note_text)
+    # Keep only the latest few change requests so the prompt does not grow forever.
+    data[revisions_key] = history[-5:]
+    steps = _steps(root, run_id)
+    previous = dict(data.get("previous_outputs") or {})
+    for step in steps:
+        if step.step_key not in keep_steps and step.output:
+            previous[step.step_key] = step.output
+    if previous:
+        data["previous_outputs"] = previous
     rerun = [
-        step.step_id for step in _steps(root, run_id)
+        step.step_id for step in steps
         if step.step_key not in keep_steps
     ]
     _reset_steps(root, rerun, clear_output=True)
@@ -1406,6 +1611,9 @@ def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
     mystery = _text(steps, "mystery")
     validation = _text(steps, "plot_validation")
     points, clues, timeline, arcs, chapters = _parse_plot_sections(steps)
+    problem = _chapter_count_problem(_project_settings(root), chapters)
+    if problem:
+        raise WorkflowStateError(problem)
     approval = next((s for s in steps if s.step_key == "approval"), None)
 
     def names(value: object) -> str:
@@ -1732,6 +1940,24 @@ def approved_chapters(root: Path) -> list[dict[str, Any]]:
         return result
 
 
+def _previous_chapter_block(row: Chapter) -> str:
+    """One earlier approved chapter for a prompt, labelled honestly when shortened."""
+
+    content = row.approved_content or ""
+    if len(content) <= 6000:
+        label = (
+            f"Previous approved chapter {row.chapter_number}"
+            f" ({row.title or 'no title'}), complete"
+        )
+    else:
+        label = (
+            f"Previous approved chapter {row.chapter_number}"
+            f" ({row.title or 'no title'}), shortened for the prompt: "
+            f"first 6000 of {len(content)} characters"
+        )
+    return f"{label}:\n{content[:6000]}"
+
+
 def _chapter_context(root: Path, chapter_number: int) -> str:
     """Build the targeted context for one chapter (the Context Builder step)."""
     parts: list[str] = []
@@ -1784,10 +2010,7 @@ def _chapter_context(root: Path, chapter_number: int) -> str:
         ).all()
         for row in previous:
             content = row.approved_content or ""
-            parts.append(
-                f"Previous approved chapter {row.chapter_number}"
-                f" ({row.title or 'no title'}), complete:\n{content[:6000]}"
-            )
+            parts.append(_previous_chapter_block(row))
         entries = session.scalars(
             select(TimelineEntry)
             .where(TimelineEntry.project_id == _project_id(root))
@@ -2377,6 +2600,17 @@ def start_chapter(
             "Approve a plot plan in Plot architecture first. "
             "Then write a chapter here."
         )
+    settings = _project_settings(root)
+    if settings.max_chapter_count is not None and chapter_number > settings.max_chapter_count:
+        if settings.min_chapter_count == settings.max_chapter_count:
+            raise WorkflowStateError(
+                f"This novel is planned for exactly {settings.max_chapter_count} chapters, "
+                f"so chapter {chapter_number} is outside the plan."
+            )
+        raise WorkflowStateError(
+            f"This novel is limited to {settings.max_chapter_count} chapters, "
+            f"so chapter {chapter_number} is outside the plan."
+        )
     entry = next(
         (
             item for item in json.loads(plan.chapter_outlines_data or "[]")
@@ -2776,10 +3010,15 @@ def _novel_context(root: Path) -> str:
         )
         for row in chapters:
             content = row.approved_content or ""
-            parts.append(
-                f"Approved chapter {row.chapter_number}"
-                f" ({row.title or 'no title'}), complete:\n{content[:6000]}"
+            label = (
+                f"Approved chapter {row.chapter_number} ({row.title or 'no title'}), complete"
+                if len(content) <= 6000
+                else (
+                    f"Approved chapter {row.chapter_number} ({row.title or 'no title'}), "
+                    f"shortened for the prompt: first 6000 of {len(content)} characters"
+                )
             )
+            parts.append(f"{label}:\n{content[:6000]}")
         summaries = session.scalars(
             select(ChapterSummary)
             .where(ChapterSummary.project_id == project_id)
@@ -3167,6 +3406,62 @@ def retry(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
     return _resume(root, data_dir, run_id)
 
 
+def regenerate_step(
+    root: Path, data_dir: Path, run_id: str, step_key: str
+) -> dict[str, Any]:
+    """Write one step again without rerunning the rest of the stage."""
+
+    run = _require_run(root, run_id)
+    if run.status == STATUS_RUNNING and is_active(run_id):
+        raise WorkflowStateError("This run is still working. Wait for it to pause.")
+    if run.status == STATUS_COMPLETED:
+        raise WorkflowStateError("This run is complete. Start a new run instead.")
+    roles = STEP_ROLES_BY_WORKFLOW.get(run.workflow_type, {})
+    if step_key not in roles:
+        raise WorkflowStateError("That step cannot be written again on its own.")
+    steps = _steps(root, run_id)
+    if not any(step.step_key == step_key for step in steps):
+        raise WorkflowStateError("That step is not part of this run.")
+    reset_keys = {step_key}
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
+        if step_key == "chapter_outline":
+            reset_keys.add("outline_approval")
+        if step_key == "chapter_draft":
+            reset_keys.add("memory_update")
+    elif run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
+        if step_key in ("repair", "repair2", "proofreading"):
+            reset_keys.add("memory_update")
+    ids = [step.step_id for step in steps if step.step_key in reset_keys]
+    _reset_steps(root, ids, clear_output=True)
+    return _resume(root, data_dir, run_id)
+
+
+def restore_previous(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
+    """Put back the step results saved before the last change request."""
+
+    run = _require_run(root, run_id)
+    if run.status == STATUS_RUNNING and is_active(run_id):
+        raise WorkflowStateError("This run is still working. Wait for it to pause.")
+    if run.status == STATUS_COMPLETED:
+        raise WorkflowStateError("This run is complete.")
+    data = _load_json(run.input_data)
+    previous = data.get("previous_outputs")
+    if not isinstance(previous, dict) or not previous:
+        raise WorkflowStateError("There is no earlier version to restore for this run.")
+    for step in _steps(root, run_id):
+        if step.step_key in previous:
+            _set_step(
+                root,
+                step.step_id,
+                status="done",
+                output=str(previous[step.step_key]),
+                error=None,
+                finished_at=_now(),
+            )
+    data.pop("previous_outputs", None)
+    return _resume(root, data_dir, run_id, input_data=_json(data))
+
+
 def cancel(root: Path, run_id: str) -> dict[str, Any]:
     """Stop a run. Stored steps stay, so nothing the author read is lost."""
 
@@ -3218,6 +3513,8 @@ __all__ = [
     "latest_typed",
     "memory_overview",
     "plot_dict",
+    "regenerate_step",
+    "restore_previous",
     "retry",
     "revise",
     "revise_bible",

@@ -24,9 +24,8 @@ import {
   type ManuscriptFormat,
   type PublishingOverview,
 } from "../services/client.ts";
-import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
-import { ApprovalPanel, RevisionsPanel, RunPanel } from "./run-panels.tsx";
+import { ApprovalPanel, RevisionsPanel, RunPanel, StepPanels } from "./run-panels.tsx";
 
 const FORMAT_LABEL: Record<ManuscriptFormat, string> = {
   docx: "Word (.docx)",
@@ -243,7 +242,11 @@ export function PublishingView({
               onCancel={() => void workflow.cancel()}
             />
 
-            <RevisionsPanel run={run} />
+            <RevisionsPanel
+              run={run}
+              busy={workflow.busy}
+              onRestore={() => void workflow.restore()}
+            />
 
             {waiting === "approval" ? (
               <ApprovalPanel
@@ -256,13 +259,15 @@ export function PublishingView({
               />
             ) : null}
 
-            {run.steps
-              .filter((step) => step.output)
-              .map((step) => (
-                <Panel key={step.step_key} title={step.title} className="panel--wide">
-                  <MarkdownText text={step.output ?? ""} />
-                </Panel>
-              ))}
+            <StepPanels
+              run={run}
+              steps={run.steps.filter(
+                (step) => step.output || step.status === "running" || step.status === "failed",
+              )}
+              activeKey={waiting === "approval" ? "whole_novel_review" : null}
+              onRegenerate={(stepKey) => void workflow.regenerate(stepKey)}
+              regenerateBusy={workflow.busy}
+            />
 
             {run.publishing_counts ? (
               <Panel title="Approved review" className="panel--wide">

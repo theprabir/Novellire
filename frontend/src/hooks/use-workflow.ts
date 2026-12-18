@@ -25,6 +25,8 @@ import {
   fetchPlotWorkflow,
   fetchPublishingWorkflow,
   fetchResearch,
+  regenerateWorkflowStep,
+  restoreWorkflowRun,
   retryWorkflowRun,
   reviseConcept,
   startBibleWorkflow,
@@ -59,6 +61,8 @@ interface RunState<T> {
   retry: () => Promise<boolean>;
   cancel: () => Promise<boolean>;
   revise: (note: string) => Promise<boolean>;
+  regenerate: (stepKey: string) => Promise<boolean>;
+  restore: () => Promise<boolean>;
 }
 
 /** Load, poll and act on one workflow. `load` fetches the screen's overview. */
@@ -140,6 +144,8 @@ function useRun<T>(
     retry: () => act(() => retryWorkflowRun(runId)),
     cancel: () => act(() => cancelWorkflowRun(runId)),
     revise: (note) => act(() => reviseConcept(runId, note)),
+    regenerate: (stepKey) => act(() => regenerateWorkflowStep(runId, stepKey)),
+    restore: () => act(() => restoreWorkflowRun(runId)),
   };
 }
 

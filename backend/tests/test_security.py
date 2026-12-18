@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import pytest
-from app.core.security import ProjectPathError, is_loopback_host, new_launch_token, resolve_within
+from app.core.config import AppSettings
+from app.core.security import (
+    LAUNCH_TOKEN_HEADER,
+    ProjectPathError,
+    is_loopback_host,
+    new_launch_token,
+    resolve_within,
+)
+from app.main import create_app
 from fastapi.testclient import TestClient
 
 
@@ -58,6 +66,37 @@ def test_preflight_requests_from_foreign_origin_are_rejected(client: TestClient)
         headers={"Origin": "https://evil.example.com", "Access-Control-Request-Method": "GET"},
     )
     assert response.status_code == 403
+
+
+def test_same_origin_page_can_open_a_novel_without_the_token(settings: AppSettings) -> None:
+    application = create_app(settings, launch_token="secret-token")
+    with TestClient(application, base_url="http://127.0.0.1:8765") as token_client:
+        response = token_client.post(
+            "/api/project/open",
+            headers={"Origin": "http://127.0.0.1:8765"},
+            json={"folder": ""},
+        )
+    assert response.status_code != 403
+
+
+def test_other_local_origin_still_needs_the_launch_token(settings: AppSettings) -> None:
+    application = create_app(settings, launch_token="secret-token")
+    with TestClient(application, base_url="http://127.0.0.1:8765") as token_client:
+        blocked = token_client.post(
+            "/api/project/open",
+            headers={"Origin": "http://127.0.0.1:9999"},
+            json={"folder": ""},
+        )
+        assert blocked.status_code == 403
+        allowed = token_client.post(
+            "/api/project/open",
+            headers={
+                "Origin": "http://127.0.0.1:9999",
+                LAUNCH_TOKEN_HEADER: "secret-token",
+            },
+            json={"folder": ""},
+        )
+    assert allowed.status_code != 403
 
 
 def test_resolve_within_accepts_child_paths(tmp_path) -> None:

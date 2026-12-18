@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from importlib import metadata
-
 #: Novellire version, following ``0.<phase>.<patch>``:
 #:
 #: - ``0``     — pre-release development; becomes ``1`` once Novellire is production-ready.
@@ -13,18 +11,13 @@ from importlib import metadata
 #:
 #: The version must match ``backend/pyproject.toml``, ``frontend/package.json`` and the newest entry
 #: in ``CHANGELOG.md``.
-__version__ = "0.12.1"
+__version__ = "0.12.2"
 
 def get_version() -> str:
-    """Return the installed Novellire version.
+    """Return the Novellire version.
 
-    Uses package metadata when Novellire is installed (release builds) and the
-    source version otherwise.
+    The source constant is the single source of truth so a checkout and an
+    installed build always report the same version.
     """
 
-    try:
-        return metadata.version("novellire")
-    except metadata.PackageNotFoundError:
-        return __version__
-
-__version__ = get_version()
+    return __version__

@@ -121,9 +121,42 @@ def _explain_status(code: int, *, discovering: bool = False) -> ProviderError:
             "The AI service does not offer that model. Check the model name in Settings.",
             details={"status": code},
         )
+    retryable = code in (500, 502, 503, 504)
     return ProviderError(
         f"The AI service returned an error (code {code}). Your conversation is safe.",
-        details={"status": code},
+        details={"status": code, "retryable": retryable},
+    )
+
+
+def _stream_error(event: Any) -> ProviderError | None:
+    """Turn an error object sent inside a stream into a clear, author-facing error."""
+
+    payload = event
+    if isinstance(payload, list) and payload:
+        payload = payload[0]
+    if not isinstance(payload, dict) or "error" not in payload:
+        return None
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        error = {}
+    code = error.get("code")
+    if not isinstance(code, int):
+        code = None
+    if code in (401, 403, 404, 429):
+        base = _explain_status(code)
+        return ProviderError(base.message, details={"status": code, "reason": "stream_error"})
+    if code is not None:
+        logger.warning("The AI service sent error code %s inside the stream", code)
+        return ProviderError(
+            f"The AI service stopped partway through its answer (code {code}). "
+            "Try the step again.",
+            details={"status": code, "reason": "stream_error", "retryable": True},
+        )
+    message = str(error.get("message") or "").strip()
+    logger.warning("The AI service sent an error inside the stream: %s", message[:200])
+    return ProviderError(
+        "The AI service stopped partway through its answer. Try the step again.",
+        details={"reason": "stream_error", "retryable": True},
     )
 
 
@@ -159,23 +192,49 @@ async def stream_completion(
                 await response.aread()
                 raise _explain_status(response.status_code)
 
+            done_seen = False
+            finish_reason: str | None = None
             async for line in response.aiter_lines():
                 if not line or not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    done_seen = True
                     break
                 try:
                     event = json.loads(data)
                 except ValueError:
                     continue
+                error = _stream_error(event)
+                if error is not None:
+                    raise error
                 if usage is not None:
                     _read_usage(event, usage)
+                if not isinstance(event, dict):
+                    continue
                 for choice in event.get("choices") or []:
+                    if not isinstance(choice, dict):
+                        continue
                     delta = choice.get("delta") or {}
-                    text = delta.get("content")
-                    if text:
-                        yield str(text)
+                    if isinstance(delta, dict):
+                        text = delta.get("content")
+                        if text:
+                            yield str(text)
+                    reason = choice.get("finish_reason")
+                    if reason:
+                        finish_reason = str(reason)
+            if finish_reason in ("length", "content_filter"):
+                raise ProviderError(
+                    "The AI service stopped its answer early (length limit or content "
+                    "filter). The text was not saved. Try the step again.",
+                    details={"reason": "length_limit"},
+                )
+            if not done_seen and finish_reason is None:
+                raise ProviderError(
+                    "The AI service closed the connection before the answer was complete. "
+                    "The text was not saved. Try the step again.",
+                    details={"reason": "stream_incomplete", "retryable": True},
+                )
     except httpx.HTTPError as exc:
         logger.warning("The AI service could not be reached: %s", type(exc).__name__)
         raise ProviderError(

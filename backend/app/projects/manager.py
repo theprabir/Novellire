@@ -149,6 +149,7 @@ class ProjectManager:
         self,
         folder: str | os.PathLike[str] | None,
         name: str | None = None,
+        settings: ProjectSettingsDocument | None = None,
     ) -> OpenProject:
         """Create a new novel project in *folder*.
 
@@ -169,7 +170,7 @@ class ProjectManager:
 
         project_name = (name or "").strip() or _default_name(root)
         marker = ProjectMarker.create(project_name, application_version=self.application_version)
-        settings_document = ProjectSettingsDocument()
+        settings_document = settings or ProjectSettingsDocument()
 
         created = layout.create(marker, settings_document)
         logger.info(

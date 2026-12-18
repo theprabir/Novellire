@@ -25,7 +25,14 @@ export interface ProjectSession {
   problem: string | null;
   busy: boolean;
   reload: () => Promise<void>;
-  create: (options: { folder?: string; name?: string }) => Promise<void>;
+  create: (options: {
+    folder?: string;
+    name?: string;
+    minWordCount?: number | null;
+    maxWordCount?: number | null;
+    minChapterCount?: number | null;
+    maxChapterCount?: number | null;
+  }) => Promise<void>;
   open: (folder?: string) => Promise<void>;
   close: () => Promise<void>;
 }
@@ -97,7 +104,14 @@ export function useProject(): ProjectSession {
   );
 
   const create = useCallback(
-    (options: { folder?: string; name?: string }) => run(() => createNovel(options)),
+    (options: {
+      folder?: string;
+      name?: string;
+      minWordCount?: number | null;
+      maxWordCount?: number | null;
+      minChapterCount?: number | null;
+      maxChapterCount?: number | null;
+    }) => run(() => createNovel(options)),
     [run],
   );
 

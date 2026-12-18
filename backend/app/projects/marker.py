@@ -19,7 +19,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 #: Format version written by this release.
 PROJECT_FORMAT_VERSION = 1
@@ -85,6 +85,30 @@ class ProjectSettingsDocument(BaseModel):
     settings_version: int = Field(default=1, ge=1)
     editor_notes: str | None = None
     author_name: str | None = Field(default=None, max_length=200)
+    min_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    max_word_count: int | None = Field(default=None, ge=1, le=10_000_000)
+    min_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
+    max_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
+
+    @model_validator(mode="after")
+    def _validate_limits(self) -> "ProjectSettingsDocument":
+        if (
+            self.min_word_count is not None
+            and self.max_word_count is not None
+            and self.min_word_count > self.max_word_count
+        ):
+            raise ValueError(
+                "The minimum word count cannot be higher than the maximum word count."
+            )
+        if (
+            self.min_chapter_count is not None
+            and self.max_chapter_count is not None
+            and self.min_chapter_count > self.max_chapter_count
+        ):
+            raise ValueError(
+                "The minimum chapter count cannot be higher than the maximum chapter count."
+            )
+        return self
 
 
 class ProjectMarker(BaseModel):

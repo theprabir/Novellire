@@ -16,6 +16,7 @@ import {
   isDuplicateStepText,
   RevisionsPanel,
   RunPanel,
+  StepPanels,
   valueOf,
 } from "./run-panels.tsx";
 
@@ -216,7 +217,11 @@ export function PlotView({
               ) : null}
             </RunPanel>
 
-            <RevisionsPanel run={run} />
+            <RevisionsPanel
+              run={run}
+              busy={workflow.busy}
+              onRestore={() => void workflow.restore()}
+            />
 
             {waiting === "approval" ? (
               <ApprovalPanel
@@ -229,14 +234,18 @@ export function PlotView({
               />
             ) : null}
 
-            {run.status !== "completed" &&
-              run.steps
-                .filter((step) => step.output)
-                .map((step) => (
-                  <Panel key={step.step_key} title={step.title} className="panel--wide">
-                    <MarkdownText text={step.output ?? ""} />
-                  </Panel>
-                ))}
+            {run.status !== "completed" ? (
+              <StepPanels
+                run={run}
+                steps={run.steps.filter(
+                  (step) =>
+                    step.output || step.status === "running" || step.status === "failed",
+                )}
+                activeKey={waiting === "approval" ? "master_plot" : null}
+                onRegenerate={(stepKey) => void workflow.regenerate(stepKey)}
+                regenerateBusy={workflow.busy}
+              />
+            ) : null}
           </>
         ) : null}
 
