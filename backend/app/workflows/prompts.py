@@ -30,7 +30,7 @@ def _brief(idea: str, genre: str, tone: str, notes: str) -> str:
 
 
 def novel_targets(data: dict[str, Any]) -> str:
-    """The author's word-count and chapter-count requirements, as prompt text."""
+    """The author's per-chapter word limits and chapter-count limits as prompt text."""
 
     min_words = data.get("min_word_count")
     max_words = data.get("max_word_count")
@@ -39,16 +39,16 @@ def novel_targets(data: dict[str, Any]) -> str:
     lines: list[str] = []
     if isinstance(min_words, int) and isinstance(max_words, int):
         if min_words == max_words:
-            lines.append(f"The finished novel must be exactly {min_words:,} words long.")
+            lines.append(f"Each chapter must be exactly {min_words:,} words long.")
         else:
             lines.append(
-                f"The finished novel must be between {min_words:,} and {max_words:,} "
+                f"Each chapter must be between {min_words:,} and {max_words:,} "
                 "words long."
             )
     elif isinstance(min_words, int):
-        lines.append(f"The finished novel must be at least {min_words:,} words long.")
+        lines.append(f"Each chapter must be at least {min_words:,} words long.")
     elif isinstance(max_words, int):
-        lines.append(f"The finished novel must be at most {max_words:,} words long.")
+        lines.append(f"Each chapter must be at most {max_words:,} words long.")
     if isinstance(min_chapters, int) and isinstance(max_chapters, int):
         if min_chapters == max_chapters:
             lines.append(
@@ -71,31 +71,56 @@ def novel_targets(data: dict[str, Any]) -> str:
 
 
 def _chapter_length_note(data: dict[str, Any], *, outline: bool = False) -> str:
-    """A strong length requirement for one chapter, when a minimum is known."""
+    """A strong length requirement for one chapter, when a limit is known."""
 
-    floor = data.get("chapter_min_words")
+    raw_floor = data.get("chapter_min_words")
+    raw_ceiling = data.get("chapter_max_words")
     goal = data.get("chapter_goal_words")
-    if not isinstance(floor, int) or floor <= 0:
+    floor = raw_floor if isinstance(raw_floor, int) and raw_floor > 0 else None
+    ceiling = raw_ceiling if isinstance(raw_ceiling, int) and raw_ceiling > 0 else None
+    if floor is None and ceiling is None:
         return ""
-    goal_text = (
-        f" (aim for about {goal:,} words)"
-        if isinstance(goal, int) and goal > floor
-        else ""
+    if floor is not None and ceiling is not None and ceiling > floor:
+        requirement = f"between {floor:,} and {ceiling:,} words"
+        strict = (
+            f"This range is strict: at least {floor:,} words and no more than "
+            f"{ceiling:,} words."
+        )
+    elif floor is not None:
+        requirement = f"at least {floor:,} words"
+        strict = "This minimum is strict, not a suggestion."
+    else:
+        requirement = f"at most {ceiling:,} words"
+        strict = "This maximum is strict, not a suggestion."
+    in_range = (
+        (floor is None or goal > floor) and (ceiling is None or goal <= ceiling)
+        if isinstance(goal, int)
+        else False
     )
+    goal_text = f" (aim for about {goal:,} words)" if in_range else ""
     if outline:
         return (
-            f" Length requirement: the finished chapter must be at least {floor:,} words"
-            f"{goal_text}. Plan enough scenes with enough story material to support a "
-            "chapter of that length."
+            f" Length requirement: the finished chapter must be {requirement}{goal_text}. "
+            "Plan enough scenes with enough story material to support a chapter of that "
+            "length without going outside the limit."
         )
+    expand = (
+        f"Keep writing until the chapter reaches at least {floor:,} words, then end at a "
+        if floor is not None
+        else "Keep the chapter within the maximum length and end at a "
+    )
+    trim = (
+        f" Do not go above {ceiling:,} words; tighten scenes that run long."
+        if ceiling is not None
+        else ""
+    )
     return (
-        f" Length requirement: this chapter must be at least {floor:,} words{goal_text}. "
-        "This minimum is strict, not a suggestion. Develop every scene in the approved "
-        "outline with full dialogue, sensory detail, interior thought and action. Do not "
-        "summarise scenes, do not skip ahead, and do not stop early at 2,000 to 3,000 "
-        f"words. Keep writing until the chapter reaches at least {floor:,} words, then end "
-        "at a natural chapter ending. Before you finish, count the words you have written "
-        "and expand any scene that is too thin."
+        f" Length requirement: this chapter must be {requirement}{goal_text}. {strict} "
+        "Develop every scene in the approved outline with full dialogue, sensory detail, "
+        "interior thought and action. Do not summarise scenes, do not skip ahead, and do "
+        "not stop early at 2,000 to 3,000 words. "
+        f"{expand} natural chapter ending.{trim} Before you finish, count the words you "
+        "have written and expand any scene that is too thin."
     )
 
 
@@ -476,6 +501,9 @@ def chapters_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         _bible_block(data),
         _plot_block(data, "master_plot", "mystery", "plot_timeline", "arcs"),
     ]
+    targets = novel_targets(data)
+    if targets:
+        parts.append(targets)
     planned = _planned_chapter_count(str(data.get("master_plot") or ""))
     min_c = data.get("min_chapter_count")
     max_c = data.get("max_chapter_count")
@@ -592,12 +620,20 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     )
     retry = data.get("length_retry")
     if isinstance(retry, dict):
-        parts.append(
-            f"Your previous draft was only {retry.get('words')} words, below the required "
-            f"minimum of {retry.get('minimum')} words. Write the chapter again from the start "
-            f"and make it at least {retry.get('minimum')} words long. Expand every scene with "
-            "full dialogue, description and interior thought instead of summarising it."
-        )
+        if retry.get("direction") == "long":
+            parts.append(
+                f"Your previous draft was {retry.get('words')} words, above the maximum of "
+                f"{retry.get('maximum')} words. Write the chapter again and keep it at or "
+                f"below {retry.get('maximum')} words. Tighten scenes and remove repetition "
+                "instead of cutting the plot or the ending."
+            )
+        else:
+            parts.append(
+                f"Your previous draft was only {retry.get('words')} words, below the required "
+                f"minimum of {retry.get('minimum')} words. Write the chapter again from the start "
+                f"and make it at least {retry.get('minimum')} words long. Expand every scene with "
+                "full dialogue, description and interior thought instead of summarising it."
+            )
     note = _revision_note(data, "the draft")
     if note:
         parts.append(note)

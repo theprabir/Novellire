@@ -29,7 +29,7 @@ Rules:
 
 ## [0.12.2] — Reliable workflows, length plans and foldable step panels
 
-This patch fixes the problems found during the first live novel run. A cut-off answer is no longer saved as a complete step: stream errors, missing end markers and length cuts become clear errors with a short bounded retry. The author can write a single step again, restore the version from before a change request, and change notes no longer pile up. Chapter length is set at project setup with minimum and maximum word counts and chapter counts; the plot and chapters follow them strictly, and a short draft is retried once and flagged before approval. Step results now sit in foldable panels: only the working step opens by default. The version is now 0.12.2.
+This patch fixes the problems found during the first live novel run. A cut-off answer is no longer saved as a complete step: stream errors, missing end markers and length cuts become clear errors with a short bounded retry. The author can write a single step again, restore the version from before a change request, and change notes no longer pile up. Chapter length is set at project setup with per-chapter minimum and maximum word counts and whole-novel minimum and maximum chapter counts; the plot and chapters follow them strictly, and a draft outside the word range is retried once and flagged before approval. Step results now sit in foldable panels: only the working step opens by default. The version is now 0.12.2.
 
 ### Fixed — Workflows and models
 
@@ -42,9 +42,9 @@ This patch fixes the problems found during the first live novel run. A cut-off a
 
 ### Added — Novel length and chapter plan
 
-- Project setup asks for minimum and maximum word counts and minimum and maximum chapter counts. If both chapter counts are equal, the novel must have exactly that many chapters. Limits are saved in the novel's settings and can be changed later in Novel settings.
+- Project setup asks for minimum and maximum words per chapter and minimum and maximum chapter counts for the whole novel. If both chapter counts are equal, the novel must have exactly that many chapters. Limits are saved in the novel's settings and can be changed later in Novel settings.
 - The limits are passed into the concept, master plot, plot validation, chapter outline, chapter draft and whole-novel review prompts. Plot approval refuses a chapter list that does not match the limits, and chapter production refuses a chapter outside the maximum.
-- Chapter drafts receive a strict minimum word requirement. A draft below the minimum is retried once with a length warning; if it is still short, the longer draft is kept and the approval screen shows a warning.
+- Chapter outlines and drafts receive a strict per-chapter word range. A draft below the minimum or above the maximum is retried once with a length warning; if it is still outside the range, the closer draft is kept and the approval screen shows a warning.
 
 ### Changed — Interface
 

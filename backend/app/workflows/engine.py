@@ -253,18 +253,23 @@ def _project_settings(root: Path) -> ProjectSettingsDocument:
 
 
 def _chapter_minimum_words(root: Path, data: dict[str, Any]) -> int | None:
-    """The minimum word count one chapter must reach, when one is set."""
+    """The minimum word count for one chapter, when one is set."""
 
     target = data.get("word_count_target")
     if isinstance(target, int) and target > 0:
         return target
-    settings = _project_settings(root)
-    minimum = settings.min_word_count
-    if minimum is None:
-        return None
-    chapters = settings.max_chapter_count or settings.min_chapter_count
-    if chapters and chapters > 0:
-        return max(1, -(-minimum // chapters))
+    minimum = _project_settings(root).min_word_count
+    if isinstance(minimum, int) and minimum > 0:
+        return minimum
+    return None
+
+
+def _chapter_maximum_words(root: Path, data: dict[str, Any]) -> int | None:
+    """The maximum word count for one chapter, when one is set."""
+
+    maximum = _project_settings(root).max_word_count
+    if isinstance(maximum, int) and maximum > 0:
+        return maximum
     return None
 
 
@@ -275,11 +280,9 @@ def _chapter_goal_words(root: Path, data: dict[str, Any]) -> int | None:
     target = data.get("word_count_target")
     if isinstance(target, int) and target > 0:
         return target
-    settings = _project_settings(root)
-    chapters = settings.max_chapter_count or settings.min_chapter_count
-    if settings.max_word_count is not None and chapters and chapters > 0:
-        goal = round(settings.max_word_count / chapters)
-        return max(floor or 1, goal)
+    maximum = _chapter_maximum_words(root, data)
+    if maximum is not None:
+        return max(floor or 1, maximum)
     if floor:
         return round(floor * 1.15)
     return None
@@ -497,13 +500,21 @@ def _run_warning(
     draft = _text(steps, "chapter_draft")
     if not draft:
         return None
-    minimum = _chapter_minimum_words(root, _load_json(run.input_data))
+    data = _load_json(run.input_data)
+    minimum = _chapter_minimum_words(root, data)
+    maximum = _chapter_maximum_words(root, data)
     words = len(draft.split())
     if isinstance(minimum, int) and minimum > 0 and words < minimum:
         return (
             f"This draft is {words:,} words, below the required minimum of {minimum:,} "
             "words for this chapter. The story memory was not updated. Ask for changes, or "
             "write the chapter draft again, before you approve."
+        )
+    if isinstance(maximum, int) and maximum > 0 and words > maximum:
+        return (
+            f"This draft is {words:,} words, above the set maximum of {maximum:,} "
+            "words for this chapter. Ask for changes, or write the chapter draft again, "
+            "before you approve."
         )
     return None
 
@@ -722,6 +733,7 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         data["final_text"] = _text(steps, "chapter_draft")
         data["chapter_min_words"] = _chapter_minimum_words(root, data)
+        data["chapter_max_words"] = _chapter_maximum_words(root, data)
         data["chapter_goal_words"] = _chapter_goal_words(root, data)
     if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
         data["novel_context"] = _text(steps, "context")
@@ -1030,13 +1042,21 @@ async def _run_model_step(
         text = await _ask_step(data_dir, step.step_key, prompt_data, roles[step.step_key])
         if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step.step_key == "chapter_draft":
             minimum = prompt_data.get("chapter_min_words")
+            maximum = prompt_data.get("chapter_max_words")
             words = len(text.split())
-            if isinstance(minimum, int) and minimum > 0 and words < minimum:
-                # One automatic retry with a clear length warning; keep the longer draft.
+            below = isinstance(minimum, int) and minimum > 0 and words < minimum
+            above = isinstance(maximum, int) and maximum > 0 and words > maximum
+            if below or above:
+                # One automatic retry with a clear length warning; keep the closer draft.
                 first_text, first_words = text, words
                 retry_data = {
                     **prompt_data,
-                    "length_retry": {"words": words, "minimum": minimum},
+                    "length_retry": {
+                        "words": words,
+                        "minimum": minimum,
+                        "maximum": maximum,
+                        "direction": "long" if above else "short",
+                    },
                 }
                 try:
                     second = await _ask_step(
@@ -1044,7 +1064,11 @@ async def _run_model_step(
                     )
                 except Exception:
                     second = ""
-                if second.strip() and len(second.split()) >= first_words:
+                second_words = len(second.split())
+                if second.strip() and (
+                    (above and second_words <= first_words)
+                    or (below and second_words >= first_words)
+                ):
                     text = second
                 else:
                     text = first_text

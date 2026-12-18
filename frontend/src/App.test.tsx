@@ -692,8 +692,8 @@ describe("App shell", () => {
 
     render(<App />);
 
-    await userEvent.type(await screen.findByLabelText("Minimum word count"), "80000");
-    await userEvent.type(screen.getByLabelText("Maximum word count"), "100000");
+    await userEvent.type(await screen.findByLabelText("Minimum words per chapter"), "6000");
+    await userEvent.type(screen.getByLabelText("Maximum words per chapter"), "7500");
     await userEvent.type(screen.getByLabelText("Minimum chapter count"), "12");
     await userEvent.type(screen.getByLabelText("Maximum chapter count"), "14");
     await userEvent.click(screen.getByRole("button", { name: "Create novel here" }));
@@ -701,8 +701,8 @@ describe("App shell", () => {
     await waitFor(() => expect(api.createNovel).toHaveBeenCalledTimes(1));
     expect(api.createNovel).toHaveBeenCalledWith(
       expect.objectContaining({
-        minWordCount: 80000,
-        maxWordCount: 100000,
+        minWordCount: 6000,
+        maxWordCount: 7500,
         minChapterCount: 12,
         maxChapterCount: 14,
       }),

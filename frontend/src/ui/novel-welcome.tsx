@@ -49,12 +49,12 @@ function checkLimits(form: LimitsForm): { problem: string | null; values: {
   const maxChapters = parseCount(form.maxChapters);
   if (minWords === null || maxWords === null || minChapters === null || maxChapters === null) {
     return {
-      problem: "Enter the minimum and maximum word count and the minimum and maximum chapter count as whole numbers above zero.",
+      problem: "Enter the minimum and maximum words per chapter and the minimum and maximum chapter count as whole numbers above zero.",
       values: null,
     };
   }
   if (minWords > maxWords) {
-    return { problem: "The minimum word count cannot be higher than the maximum word count.", values: null };
+    return { problem: "The minimum words per chapter cannot be higher than the maximum words per chapter.", values: null };
   }
   if (minChapters > maxChapters) {
     return { problem: "The minimum chapter count cannot be higher than the maximum chapter count.", values: null };
@@ -204,13 +204,13 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
       <div className="field">
         <p className="field__label">Length and chapter plan</p>
         <p className="field__hint">
-          Novellire uses these limits while it plans and writes the novel. If both chapter
-          numbers are the same, the novel will have exactly that many chapters.
+          The word limits apply to each chapter. The chapter limits apply to the whole novel;
+          if both chapter numbers are the same, the novel will have exactly that many chapters.
         </p>
         <div className="grid">
           <div className="field">
             <label className="field__label" htmlFor="novel-min-words">
-              Minimum word count
+              Minimum words per chapter
             </label>
             <input
               id="novel-min-words"
@@ -218,7 +218,7 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
               type="number"
               min={1}
               value={limits.minWords}
-              placeholder="e.g. 80000"
+              placeholder="e.g. 6000"
               onChange={(event) =>
                 setLimits({ ...limits, minWords: event.target.value })
               }
@@ -227,7 +227,7 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
           </div>
           <div className="field">
             <label className="field__label" htmlFor="novel-max-words">
-              Maximum word count
+              Maximum words per chapter
             </label>
             <input
               id="novel-max-words"
@@ -235,7 +235,7 @@ export function NovelWelcome({ busy, onCreate, onOpen }: NovelWelcomeProps) {
               type="number"
               min={1}
               value={limits.maxWords}
-              placeholder="e.g. 100000"
+              placeholder="e.g. 7500"
               onChange={(event) =>
                 setLimits({ ...limits, maxWords: event.target.value })
               }

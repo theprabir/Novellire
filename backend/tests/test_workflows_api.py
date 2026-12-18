@@ -1244,8 +1244,10 @@ def test_exact_chapter_limits_are_passed_to_the_plot_and_enforced(
 
     outlines = chapter_prompt(fake_model.prompts, "write the chapter outlines for the whole novel")
     assert "exactly 2 chapters" in outlines
+    assert "Each chapter must be between 6,000 and 8,000 words long." in outlines
     master = chapter_prompt(fake_model.prompts, "write the master plot for this novel")
     assert "exactly 2 chapters" in master
+    assert "Each chapter must be between 6,000 and 8,000 words long." in master
 
     approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert approved.status_code == 200, approved.text
@@ -1253,6 +1255,12 @@ def test_exact_chapter_limits_are_passed_to_the_plot_and_enforced(
     beyond = app_client.post("/api/workflows/chapter/start", json={"chapter_number": 3})
     assert beyond.status_code == 409
     assert "exactly 2 chapters" in beyond.json()["error"]["message"]
+
+    # The word limits are per chapter, not divided across the chapter count.
+    chapter_run = start_chapter(app_client, 1)
+    waiting_at(app_client, chapter_run["run_id"], "outline_approval")
+    outline = chapter_prompt(fake_model.prompts, "write the detailed outline for chapter")
+    assert "between 6,000 and 8,000 words" in outline
 
 
 def test_plot_chapter_count_must_match_the_author_range(
@@ -1364,3 +1372,26 @@ def test_a_short_chapter_draft_is_retried_and_flagged(
     assert step(ready, "memory_update")["status"] == "skipped"
     assert ready["warning"] is not None
     assert "below the required minimum" in ready["warning"]
+
+
+def test_a_long_chapter_draft_is_retried_and_flagged(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    save_limits(app_client, min_words=5, max_words=8)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    draft_prompts = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts
+        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+    ]
+    assert len(draft_prompts) == 2
+    assert "between 5 and 8 words" in draft_prompts[0]
+    assert "above the maximum of 8 words" in draft_prompts[1]
+    assert step(ready, "memory_update")["status"] == "done"
+    assert ready["warning"] is not None
+    assert "above the set maximum" in ready["warning"]

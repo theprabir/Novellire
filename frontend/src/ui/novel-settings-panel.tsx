@@ -20,8 +20,8 @@ interface NovelSettingsPanelProps {
 }
 
 const LIMIT_FIELDS = [
-  ["min_word_count", "Minimum word count", "e.g. 80000"],
-  ["max_word_count", "Maximum word count", "e.g. 100000"],
+  ["min_word_count", "Minimum words per chapter", "e.g. 6000"],
+  ["max_word_count", "Maximum words per chapter", "e.g. 7500"],
   ["min_chapter_count", "Minimum chapter count", "e.g. 12"],
   ["max_chapter_count", "Maximum chapter count", "e.g. 14"],
 ] as const;
@@ -87,7 +87,9 @@ export function NovelSettingsPanel({ settings, onSaved }: NovelSettingsPanelProp
       parsed.max_word_count != null &&
       parsed.min_word_count > parsed.max_word_count
     ) {
-      setProblem("The minimum word count cannot be higher than the maximum word count.");
+      setProblem(
+        "The minimum words per chapter cannot be higher than the maximum words per chapter.",
+      );
       return;
     }
     if (
@@ -120,7 +122,7 @@ export function NovelSettingsPanel({ settings, onSaved }: NovelSettingsPanelProp
   return (
     <Panel
       title="Novel settings"
-      description="The name below appears under the title on the manuscript title page. The limits guide planning and chapter length; leave a limit empty for no limit."
+      description="The name below appears under the title on the manuscript title page. The word limits apply to each chapter and the chapter limits apply to the whole novel; leave a limit empty for no limit."
       className="panel--wide"
     >
       <div className="field">
@@ -164,7 +166,8 @@ export function NovelSettingsPanel({ settings, onSaved }: NovelSettingsPanelProp
         ))}
       </div>
       <p className="field__hint">
-        If both chapter counts are the same, the novel will have exactly that many chapters.
+        Word limits apply to each chapter. If both chapter counts are the same, the novel will
+        have exactly that many chapters.
       </p>
       {problem ? (
         <p className="notice notice--error" role="alert">
