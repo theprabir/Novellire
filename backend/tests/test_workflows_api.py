@@ -1536,15 +1536,17 @@ def test_a_short_chapter_draft_gets_one_extension_and_is_flagged(
     second = chapter_part_prompts(fake_model.prompts, 2)
     assert len(first) == 1
     assert len(second) == 1
-    assert "at least 2,125 words" in first[0]
+    assert "hard minimum of 2,500 words" in first[0]
     extension_prompts = [
         prompt[-1]["content"]
         for prompt in fake_model.prompts
         if "write only new prose that continues from its final sentence"
         in prompt[-1]["content"].lower()
     ]
-    assert len(extension_prompts) == 1
-    assert fake_model.extension_calls == 1
+    # One extension per short part, then one final guard call: 3 at most.
+    assert len(extension_prompts) == 3
+    assert fake_model.extension_calls == 3
+    assert "You must write at least" in extension_prompts[0]
     draft = step(ready, "chapter_draft")["output"]
     assert "She counted the wet boards" in draft
     assert step(ready, "memory_update")["status"] == "skipped"
@@ -1552,6 +1554,90 @@ def test_a_short_chapter_draft_gets_one_extension_and_is_flagged(
     assert "below the required minimum" in ready["warning"]
     checks_here = {item["check"] for item in ready["local_checks"]}
     assert "word_count" in checks_here
+
+
+def test_part_length_checks_extend_short_parts_inside_the_range(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    # 40-80 words: each part floor is 20 words. The fake writes 11 and 5 words,
+    # so both parts get one extension before the chapter is assembled.
+    save_limits(app_client, min_words=40, max_words=80)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    first = chapter_part_prompts(fake_model.prompts, 1)[0]
+    second = chapter_part_prompts(fake_model.prompts, 2)[0]
+    assert "hard minimum of 20 words" in first
+    assert "hard minimum of 20 words" in second
+    assert fake_model.extension_calls == 2
+    # Part 1 was extended before part 2 started, so part 2 saw the new ending.
+    assert "She counted the wet boards" in second
+    draft = step(ready, "chapter_draft")["output"]
+    words = len(draft.split())
+    assert 40 <= words <= 80
+    assert "She counted the wet boards" in draft
+    assert ready["warning"] is None
+    assert all(item["check"] != "word_count" for item in ready["local_checks"])
+    assert step(ready, "memory_update")["status"] == "done"
+
+
+def test_length_plan_follows_any_author_range() -> None:
+    from app.workflows import checks, prompts
+
+    plan = checks.chapter_length_plan(4000, 6000)
+    parts = plan["parts"]
+    assert plan["goal"] == 4700
+    assert [part["floor"] for part in parts] == [2000, 2000]
+    assert all(part["target"] >= part["floor"] for part in parts)
+    assert 4000 <= sum(part["target"] for part in parts) <= 6000
+    assert sum(part["floor"] for part in parts) == 4000
+
+    small = checks.chapter_length_plan(1500, 2500)
+    small_parts = small["parts"]
+    assert small["goal"] == 1850
+    assert sum(part["floor"] for part in small_parts) == 1500
+    assert 1500 <= sum(part["target"] for part in small_parts) <= 2500
+
+    exact = checks.chapter_length_plan(3000, 3000)
+    exact_parts = exact["parts"]
+    assert sum(part["floor"] for part in exact_parts) == 3000
+    assert sum(part["target"] for part in exact_parts) <= 3000
+
+    min_only = checks.chapter_length_plan(3000, None)
+    assert min_only["maximum"] is None
+    assert [part["floor"] for part in min_only["parts"]] == [1500, 1500]
+
+    max_only = checks.chapter_length_plan(None, 2000)
+    assert max_only["minimum"] is None
+    assert [part["floor"] for part in max_only["parts"]] == [None, None]
+    assert sum(part["target"] for part in max_only["parts"]) <= 2000
+
+    no_limits = checks.chapter_length_plan(None, None)
+    assert no_limits["goal"] is None
+    assert all(part["floor"] is None for part in no_limits["parts"])
+
+    outline_prompt = prompts.chapter_outline_messages({
+        "chapter_number": 4,
+        "chapter_context": "Story context.",
+        "chapter_min_words": 1500,
+        "chapter_max_words": 2500,
+        "chapter_goal_words": 1850,
+    })[1]["content"]
+    assert "Plan 2 scenes" in outline_prompt
+    assert "about 925 words" in outline_prompt
+    part_prompt = prompts.chapter_draft_part1_messages({
+        "chapter_number": 4,
+        "chapter_context": "Story context.",
+        "approved_outline": "## Scene 1",
+        "part_scenes": "scenes 1 to 1 of the approved outline",
+        "part_target_words": 1064,
+        "part_min_words": 750,
+    })[1]["content"]
+    assert "Aim for about 1,064 words" in part_prompt
+    assert "hard minimum of 750 words" in part_prompt
 
 
 def test_a_change_request_writes_both_parts_again(

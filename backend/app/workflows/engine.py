@@ -274,19 +274,14 @@ def _chapter_maximum_words(root: Path, data: dict[str, Any]) -> int | None:
 
 
 def _chapter_goal_words(root: Path, data: dict[str, Any]) -> int | None:
-    """A sensible working target for one chapter, above the minimum."""
+    """A sensible working target for one chapter, inside the author's range."""
 
-    floor = _chapter_minimum_words(root, data)
-    target = data.get("word_count_target")
-    if isinstance(target, int) and target > 0:
-        return target
-    maximum = _chapter_maximum_words(root, data)
-    if floor:
-        goal = round(floor * 1.12)
-        if maximum is not None:
-            goal = min(goal, maximum)
-        return goal
-    return maximum
+    plan = checks.chapter_length_plan(
+        _chapter_minimum_words(root, data),
+        _chapter_maximum_words(root, data),
+    )
+    goal = plan.get("goal")
+    return goal if isinstance(goal, int) else None
 
 
 def _chapter_count_problem(
@@ -1045,28 +1040,61 @@ def _skip_editorial_second_repair(root: Path, run_id: str) -> None:
             )
 
 
-def _draft_part_targets(prompt_data: dict[str, Any]) -> tuple[int | None, int | None]:
-    """Word targets for the two writing parts of one chapter."""
-
-    goal = prompt_data.get("chapter_goal_words")
-    if not isinstance(goal, int) or goal <= 0:
-        minimum = prompt_data.get("chapter_min_words")
-        if isinstance(minimum, int) and minimum > 0:
-            goal = round(minimum * 1.12)
-        else:
-            maximum = prompt_data.get("chapter_max_words")
-            if isinstance(maximum, int) and maximum > 0:
-                goal = round(maximum * 0.9)
-    if not isinstance(goal, int) or goal <= 0:
-        return None, None
-    first = max(1, round(goal / 2))
-    return first, max(1, goal - first)
-
-
 def _failure_message(exc: Exception) -> str:
     if isinstance(exc, NovellireError):
         return exc.message
     return "The extra writing call could not finish."
+
+
+async def _extend_draft_part(
+    data_dir: Path,
+    prompt_data: dict[str, Any],
+    role: str,
+    text: str,
+    *,
+    floor: int | None,
+    extra_findings: list[dict[str, str]],
+) -> str:
+    """One extension call for a short part; returns the longer text.
+
+    The model is asked for more words than the gap so its normal under-shoot
+    still reaches the part floor.
+    """
+
+    words = checks.prose_word_count(text)
+    deficit = (floor or 0) - words
+    if deficit <= 0:
+        return text
+    ask_words = max(round(deficit * 1.35) + 80, 200)
+    try:
+        raw = await _ask_step(
+            data_dir,
+            "chapter_draft_extension",
+            {
+                **prompt_data,
+                "previous_draft": text,
+                "length_needed": ask_words,
+                "part_floor": floor,
+            },
+            role,
+        )
+        extension = checks.strip_model_artifacts(raw)
+    except Exception as exc:
+        extra_findings.append({
+            "severity": "high",
+            "check": "extension",
+            "message": (
+                "The extra writing call to lengthen a short part failed: "
+                + _failure_message(exc)
+            ),
+        })
+        return text
+    if not extension:
+        return text
+    candidate = checks.strip_model_artifacts(text + "\n\n" + extension)
+    if checks.prose_word_count(candidate) > words:
+        return candidate
+    return text
 
 
 async def _run_chapter_draft(
@@ -1076,14 +1104,24 @@ async def _run_chapter_draft(
     prompt_data: dict[str, Any],
     role: str,
 ) -> str:
-    """Write one chapter in two parts, clean it locally and check its length.
+    """Write one chapter in two parts and hold it inside the author's range.
 
-    Part 1 is saved in the run data as a checkpoint. If part 2 fails or the
-    application stops, the retry continues from part 2 only.
+    The user's minimum and maximum drive every target and check. Part 1 is
+    saved in the run data as a checkpoint. Each part is checked against its
+    own floor as soon as it is written, and a short part gets one extension
+    before the next part starts. A final guard uses the remaining extra call,
+    and a long chapter gets one trim call.
     """
 
     data = _load_json(run.input_data)
     outline = str(prompt_data.get("approved_outline") or "")
+    minimum = prompt_data.get("chapter_min_words")
+    maximum = prompt_data.get("chapter_max_words")
+    plan = checks.chapter_length_plan(minimum, maximum, parts=2)
+    parts_plan = plan["parts"]
+    assert isinstance(parts_plan, list)
+    part1_plan = parts_plan[0]
+    part2_plan = parts_plan[1]
     scene_count = checks.outline_scene_count(outline)
     if scene_count >= 2:
         first_half = (scene_count + 1) // 2
@@ -1100,14 +1138,16 @@ async def _run_chapter_draft(
             "the rest of the chapter from where part 1 stops through the final beat "
             "and ending"
         )
-    target1, target2 = _draft_part_targets(prompt_data)
+    extra_findings: list[dict[str, str]] = []
+    extra_used = 0
+    max_extra_calls = 3
     part1 = str(data.get("draft_part_1") or "").strip()
     if not part1:
         p1_data = {
             **prompt_data,
             "part_scenes": part1_scenes,
-            "part_target_words": target1,
-            "part_min_words": round(target1 * 0.85) if target1 else None,
+            "part_target_words": part1_plan["target"],
+            "part_min_words": part1_plan["floor"],
         }
         raw1 = await _ask_step(data_dir, "chapter_draft_part1", p1_data, role)
         part1 = checks.strip_model_artifacts(raw1)
@@ -1116,6 +1156,18 @@ async def _run_chapter_draft(
                 "The model returned no chapter text for part 1. Try again, or choose "
                 "another model in Settings."
             )
+        floor1 = part1_plan["floor"]
+        if (
+            isinstance(floor1, int)
+            and floor1 > 0
+            and checks.prose_word_count(part1) < floor1
+            and extra_used < max_extra_calls
+        ):
+            part1 = await _extend_draft_part(
+                data_dir, prompt_data, role, part1,
+                floor=floor1, extra_findings=extra_findings,
+            )
+            extra_used += 1
         stored = _load_json((_get_run(root, run.run_id) or run).input_data)
         stored["draft_part_1"] = part1
         stored["draft_part_1_words"] = checks.prose_word_count(part1)
@@ -1123,46 +1175,60 @@ async def _run_chapter_draft(
     p2_data = {
         **prompt_data,
         "part_scenes": part2_scenes,
-        "part_target_words": target2,
-        "part_min_words": round(target2 * 0.85) if target2 else None,
+        "part_target_words": part2_plan["target"],
+        "part_min_words": part2_plan["floor"],
         "previous_part_text": checks.tail_words(part1, 250),
     }
     raw2 = await _ask_step(data_dir, "chapter_draft_part2", p2_data, role)
     part2 = checks.strip_model_artifacts(raw2)
+    floor2 = part2_plan["floor"]
+    if (
+        isinstance(floor2, int)
+        and floor2 > 0
+        and checks.prose_word_count(part2) < floor2
+        and extra_used < max_extra_calls
+    ):
+        part2 = await _extend_draft_part(
+            data_dir, prompt_data, role, part2,
+            floor=floor2, extra_findings=extra_findings,
+        )
+        extra_used += 1
     draft = checks.strip_model_artifacts(
         "\n\n".join(part for part in (part1, part2) if part).strip()
     )
-    minimum = prompt_data.get("chapter_min_words")
-    maximum = prompt_data.get("chapter_max_words")
-    extra_findings: list[dict[str, str]] = []
     words = checks.prose_word_count(draft)
 
-    if isinstance(minimum, int) and minimum > 0 and words < minimum:
-        needed = max(minimum - words + 100, 150)
-        try:
-            ext_raw = await _ask_step(
-                data_dir,
-                "chapter_draft_extension",
-                {**prompt_data, "previous_draft": draft, "length_needed": needed},
-                role,
+    # Final length guard: if the chapter is still below the author's minimum,
+    # extend the part with the biggest gap, using the remaining extra call.
+    if (
+        isinstance(minimum, int)
+        and minimum > 0
+        and words < minimum
+        and extra_used < max_extra_calls
+    ):
+        weight1 = checks.prose_word_count(part1)
+        weight2 = checks.prose_word_count(part2)
+        gap1 = (part1_plan["floor"] or 0) - weight1
+        gap2 = (part2_plan["floor"] or 0) - weight2
+        if gap1 > gap2 or (gap1 == gap2 and weight1 <= weight2):
+            part1 = await _extend_draft_part(
+                data_dir, prompt_data, role, part1,
+                floor=part1_plan["floor"] or (minimum - weight2),
+                extra_findings=extra_findings,
             )
-            extension = checks.strip_model_artifacts(ext_raw)
-        except Exception as exc:
-            extension = ""
-            extra_findings.append({
-                "severity": "high",
-                "check": "extension",
-                "message": (
-                    "The extra writing call to lengthen the short draft failed: "
-                    + _failure_message(exc)
-                ),
-            })
-        if extension:
-            candidate = checks.strip_model_artifacts(draft + "\n\n" + extension)
-            candidate_words = checks.prose_word_count(candidate)
-            if candidate_words > words:
-                draft, words = candidate, candidate_words
-    elif isinstance(maximum, int) and maximum > 0 and words > maximum:
+        else:
+            part2 = await _extend_draft_part(
+                data_dir, prompt_data, role, part2,
+                floor=part2_plan["floor"] or (minimum - weight1),
+                extra_findings=extra_findings,
+            )
+        extra_used += 1
+        draft = checks.strip_model_artifacts(
+            "\n\n".join(part for part in (part1, part2) if part).strip()
+        )
+        words = checks.prose_word_count(draft)
+
+    if isinstance(maximum, int) and maximum > 0 and words > maximum:
         try:
             trim_raw = await _ask_step(
                 data_dir,
@@ -1198,6 +1264,7 @@ async def _run_chapter_draft(
     stored.pop("draft_part_1", None)
     stored.pop("draft_part_1_words", None)
     stored["draft_words"] = words
+    stored["length_extra_calls"] = extra_used
     stored["local_checks"] = [*findings, *extra_findings]
     _set_run(root, run.run_id, input_data=_json(stored))
     return draft

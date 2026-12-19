@@ -113,6 +113,76 @@ def outline_scene_count(outline: str) -> int:
     )
 
 
+PROMPT_CUSHION = 1.15
+DEFAULT_GOAL_SHARE = 0.35
+
+
+def chapter_length_plan(
+    minimum: int | None, maximum: int | None, *, parts: int = 2
+) -> dict[str, object]:
+    """Split the author's chapter range into two concrete writing parts.
+
+    ``floor`` is the per-part minimum, so all floors add up to the chapter
+    minimum. ``ceiling`` is the per-part maximum, so all ceilings add up to the
+    chapter maximum. ``target`` is the number sent to the model: it sits above
+    the working goal so normal model under-shooting still lands inside the
+    author's range. It is capped at the part ceiling.
+    """
+
+    low = minimum if isinstance(minimum, int) and minimum > 0 else None
+    high = maximum if isinstance(maximum, int) and maximum > 0 else None
+    if low is not None and high is not None and high < low:
+        low, high = high, low
+    count = max(1, parts)
+    if low is not None and high is not None:
+        goal = low + round((high - low) * DEFAULT_GOAL_SHARE)
+    elif low is not None:
+        goal = round(low * 1.18)
+    elif high is not None:
+        goal = round(high * 0.85)
+    else:
+        return {
+            "minimum": None,
+            "maximum": None,
+            "goal": None,
+            "parts": [
+                {"desired": None, "target": None, "floor": None, "ceiling": None}
+                for _ in range(count)
+            ],
+        }
+    goal = max(goal, 1)
+    base, rem = divmod(goal, count)
+    desired = [base + (1 if index < rem else 0) for index in range(count)]
+    if low is not None:
+        floor_base, floor_rem = divmod(low, count)
+        floors: list[int | None] = [
+            floor_base + (1 if index < floor_rem else 0) for index in range(count)
+        ]
+    else:
+        floors = [None] * count
+    if high is not None:
+        ceil_base, ceil_rem = divmod(high, count)
+        ceilings: list[int | None] = [
+            ceil_base + (1 if index < ceil_rem else 0) for index in range(count)
+        ]
+    else:
+        ceilings = [None] * count
+    result_parts: list[dict[str, int | None]] = []
+    for index in range(count):
+        target = max(1, round(desired[index] * PROMPT_CUSHION))
+        if ceilings[index] is not None:
+            target = min(target, ceilings[index])
+        if floors[index] is not None:
+            target = max(target, floors[index])
+        result_parts.append({
+            "desired": desired[index],
+            "target": target,
+            "floor": floors[index],
+            "ceiling": ceilings[index],
+        })
+    return {"minimum": low, "maximum": high, "goal": goal, "parts": result_parts}
+
+
 def check_chapter(
     text: str,
     *,
@@ -200,6 +270,7 @@ def check_chapter(
 
 
 __all__ = [
+    "chapter_length_plan",
     "check_chapter",
     "outline_scene_count",
     "prose_word_count",

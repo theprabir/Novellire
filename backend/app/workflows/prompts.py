@@ -578,6 +578,26 @@ def _chapter_context_block(data: dict[str, Any]) -> str:
     return str(data.get("chapter_context") or "")
 
 
+def _outline_scene_guidance(data: dict[str, Any]) -> str:
+    """Scene count and per-scene word target for the author's chapter range."""
+
+    goal = data.get("chapter_goal_words")
+    if not isinstance(goal, int) or goal <= 0:
+        goal = data.get("chapter_min_words")
+    if not isinstance(goal, int) or goal <= 0:
+        return (
+            "Plan 2 to 6 scenes and give each scene a 'Target words' number; the "
+            "scene targets must add up to the chapter goal."
+        )
+    count = max(2, min(6, round(goal / 1150)))
+    per_scene = max(300, round(goal / count))
+    return (
+        f"Plan {count} scenes (between 2 and 6), each with a 'Target words' "
+        f"number of about {per_scene:,} words. The scene targets must add up to "
+        f"the chapter goal of about {goal:,} words."
+    )
+
+
 def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = [_chapter_context_block(data)]
     parts.append(
@@ -589,9 +609,9 @@ def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nTarget words: <>\n"
         "Objective: <>\nConflict: <>\nNew information: <>\nOutcome: <>\n"
         "Transition: <>\n\n"
-        "Repeat with Scene 2, Scene 3 and so on. Plan 3 to 6 scenes, each with a "
-        "'Target words' number between 900 and 1,400. The scene targets must add up "
-        "to the chapter goal. Group the scenes so scenes 1 to the midpoint are part 1 "
+        "Repeat with Scene 2, Scene 3 and so on. "
+        + _outline_scene_guidance(data)
+        + " Group the scenes so scenes 1 to the midpoint are part 1 "
         "and the rest are part 2. Keep every scene tied to the approved outline. Do "
         "not write the chapter prose. Continue from where the latest previous "
         "approved chapter ends; do not plan scenes that retell events it already "
@@ -714,7 +734,12 @@ def _part_length_phrase(data: dict[str, Any]) -> str:
         return ""
     text = f" Aim for about {target:,} words"
     if isinstance(floor, int) and floor > 0:
-        text += f" (at least {floor:,} words)"
+        text += (
+            f". This part has a hard minimum of {floor:,} words; do not stop "
+            f"below {floor:,} words"
+        )
+    else:
+        text += ". Do not stop early"
     return text + "."
 
 
@@ -782,21 +807,24 @@ def chapter_draft_extension_messages(data: dict[str, Any]) -> list[dict[str, str
     parts = _draft_outline_parts(data)
     draft = str(data.get("previous_draft") or "").strip()
     needed = data.get("length_needed")
-    needed_text = (
-        f" about {needed:,} more words"
-        if isinstance(needed, int) and needed > 0
-        else " more words"
-    )
+    if isinstance(needed, int) and needed > 0:
+        need_text = (
+            f"You must write at least {needed:,} new words. Do not stop until "
+            f"you pass {needed:,} words."
+        )
+    else:
+        need_text = "Write enough new words to reach the required length."
     if draft:
-        parts.append("The chapter draft so far:\n" + draft)
+        parts.append("The chapter text so far:\n" + draft)
     parts.append(
-        "Task: the chapter draft above is too short. Write ONLY new prose that "
-        f"continues from its final sentence and adds{needed_text}. Add new "
-        "paragraphs to deepen the scenes that feel thinnest, using dialogue, "
-        "sensory detail, interior thought and action. Do not repeat text already "
-        "written, do not rewrite the draft, do not add notes, labels, word counts "
-        "or a summary, and keep every established fact and name. The new prose "
-        "will be added directly after the draft."
+        "Task: the chapter text above is too short. Write ONLY new prose that "
+        "continues from its final sentence. "
+        + need_text
+        + " Add several full paragraphs with new dialogue, sensory detail, "
+        "interior thought and action. Do not repeat text already written, do not "
+        "rewrite the draft, do not add notes, labels, word counts or a summary, "
+        "and keep every established fact and name. The new prose will be added "
+        "directly after the text."
     )
     return [
         {"role": "system", "content": _BASE},
