@@ -106,6 +106,7 @@ coverage/
 MyNovel/
 TheCartographersAlibi/
 LIVE_TEST_ISSUES.md
+QUALITY_AUDIT_AND_PLAN.md
 
 # --- Packaging / installer output -------------------------------------------
 installer/out/

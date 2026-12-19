@@ -589,7 +589,10 @@ def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nObjective: <>\n"
         "Conflict: <>\nNew information: <>\nOutcome: <>\nTransition: <>\n\n"
         "Repeat with Scene 2, Scene 3 and so on. Keep every scene tied to the "
-        "approved outline. Do not write the chapter prose."
+        "approved outline. Do not write the chapter prose. Continue from where the "
+        "latest previous approved chapter ends; do not plan scenes that retell "
+        "events it already shows. If the author asked for changes that conflict "
+        "with the plot-plan outline, follow the author's changes."
         + _chapter_length_note(data, outline=True)
     )
     note = _revision_note({**data, "revisions": data.get("outline_revisions")}, "the outline")
@@ -605,7 +608,13 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = [_chapter_context_block(data)]
     outline = str(data.get("approved_outline") or data.get("chapter_outline") or "")
     if outline:
-        parts.append(f"The approved detailed outline. Follow it scene by scene:\n{outline}")
+        parts.append(
+            "The approved detailed outline. Follow it scene by scene. If the story "
+            "context contains a different chapter outline from the plot plan, the "
+            "approved detailed outline wins. Continue from the end of the latest "
+            "previous approved chapter and do not repeat events it already shows:\n"
+            + outline
+        )
     target = data.get("word_count_target")
     length_hint = _chapter_length_note(data)
     if not length_hint and isinstance(target, int) and target > 0:
@@ -614,10 +623,14 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         f"Task: write the complete draft of chapter "
         f"{data.get('chapter_number') or '?'}.{length_hint} "
         "Write natural prose only: no scene labels, no notes to the author, no "
-        "summary of the plan. Respect the approved outline, the point of view and "
-        "the tense of the Story Bible. Keep mystery information boundaries: a "
-        "character must not know what they have not learned yet."
+        "summary of the plan. Respect the approved outline, the writing style "
+        "guide (point of view, tense and voice) and the Story Bible. Keep mystery "
+        "information boundaries: a character must not know what they have not "
+        "learned yet."
     )
+    note = _revision_note(data, "the draft")
+    if note:
+        parts.append(note)
     retry = data.get("length_retry")
     if isinstance(retry, dict):
         if retry.get("direction") == "long":
@@ -628,15 +641,48 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
                 "instead of cutting the plot or the ending."
             )
         else:
-            parts.append(
-                f"Your previous draft was only {retry.get('words')} words, below the required "
-                f"minimum of {retry.get('minimum')} words. Write the chapter again from the start "
-                f"and make it at least {retry.get('minimum')} words long. Expand every scene with "
-                "full dialogue, description and interior thought instead of summarising it."
+            previous = str(data.get("previous_draft") or "").strip()
+            ceiling = retry.get("maximum")
+            floor = retry.get("minimum")
+            limit_text = (
+                f" and no more than {ceiling} words"
+                if isinstance(ceiling, int) and ceiling > 0
+                else ""
             )
-    note = _revision_note(data, "the draft")
-    if note:
-        parts.append(note)
+            if previous:
+                target = floor
+                if (
+                    isinstance(floor, int) and isinstance(ceiling, int)
+                    and ceiling > floor
+                ):
+                    target = floor + max(1, (ceiling - floor) // 5)
+                old_words = retry.get("words")
+                old_words = old_words if isinstance(old_words, int) else 0
+                needed = max((target if isinstance(target, int) else 1) - old_words, 1)
+                parts.append(
+                    f"Your previous draft was {retry.get('words')} words, below the required "
+                    f"minimum of {floor} words. Expand the previous draft below to at least "
+                    f"{target} words{limit_text} (the minimum is {floor} words). This is a hard "
+                    f"requirement: add at least {needed} words of new material. Write at least "
+                    "three new paragraphs of 150 words or more each that do not appear in the "
+                    "previous draft, spread across the scenes (more dialogue, sensory detail, "
+                    "interior thought and action). Keep every event, fact, name and detail of "
+                    "the previous draft unless the author's change requests say otherwise. Do "
+                    "not rewrite it from scratch, do not repeat scenes, and do not contradict "
+                    "earlier chapters.\n\n"
+                    f"Previous draft:\n{previous}\n\n"
+                    f"Now write the complete expanded chapter text. It must be at least "
+                    f"{floor} words long{limit_text}; aim for about {target} words, which is "
+                    f"about {needed} words longer than the previous draft. Do not copy the "
+                    "previous draft with small edits; write substantial new passages."
+                )
+            else:
+                parts.append(
+                    f"Your previous draft was only {retry.get('words')} words, below the required "
+                    f"minimum of {floor} words. Write the chapter again from the start "
+                    f"and make it at least {floor} words long. Expand every scene with "
+                    "full dialogue, description and interior thought instead of summarising it."
+                )
     return [
         {"role": "system", "content": _BASE},
         {"role": "user", "content": "\n\n".join(p for p in parts if p)},
@@ -802,7 +848,9 @@ def memory_update_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         f"{data.get('chapter_number') or '?'} from the approved text only. "
         "Write exactly these sections, in this order:\n\n"
         "## Summary\n"
-        "One short paragraph: what happens in this chapter, in story order.\n\n"
+        "One short paragraph: what happens in this chapter from beginning to end, "
+        "in story order. Cover the whole chapter, including the ending and every "
+        "major death, revelation or change of location.\n\n"
         "## Fact: <subject>\n"
         "Predicate: <>\nObject: <>\nCategory: <>\n\n"
         "## Knowledge: <character name, or Reader>\n"

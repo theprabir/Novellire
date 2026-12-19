@@ -231,6 +231,11 @@ class FakeModel:
         elif "write the complete draft of chapter" in text:
             if "Make the entry colder" in text:
                 answer = "Wind pressed at the glass. Mara climbed at dawn instead."
+            elif "Expand the previous draft below" in text:
+                answer = (
+                    "Mara climbed to the lamp room before dawn and opened the diary. "
+                    "She read the entry twice."
+                )
             else:
                 answer = "Mara climbed to the lamp room before dawn and opened the diary."
         elif "audit this chapter against the approved master plot" in text:
@@ -261,6 +266,8 @@ class FakeModel:
                 "Category: event\n\n"
                 "## Knowledge: Mara Ellison\nType: knows\n"
                 "Fact: The diary describes murders.\n\n"
+                "## Knowledge: Reader\nType: knows\n"
+                "Fact: Mara found a diary that says a murder will come.\n\n"
                 "## Event: The diary is found\nDate: Year 1, spring\n"
                 "Duration: One night\nLocation: Lamp room\n"
                 "Characters: Mara Ellison\n"
@@ -943,6 +950,33 @@ def test_chapter_two_receives_chapter_one_in_its_context(
     assert "Mara climbed" in context
 
 
+def test_latest_previous_chapter_is_not_cut_for_the_prompt() -> None:
+    from app.database.models import Chapter as ChapterRow
+    from app.workflows import engine, prompts
+
+    long_text = "measurement " * 900
+    old = ChapterRow(chapter_number=1, title="Old", approved_content=long_text)
+    latest = ChapterRow(chapter_number=2, title="New", approved_content=long_text)
+
+    old_block = engine._previous_chapter_block(old)
+    latest_block = engine._previous_chapter_block(latest, latest=True)
+    assert "ending only" in old_block
+    assert len(old_block) < 6200
+    assert "ending only" in latest_block
+    assert len(latest_block) < 6200
+    assert "measurement measurement" in latest_block
+
+    draft_prompt = prompts.chapter_draft_messages(
+        {"chapter_number": 3, "approved_outline": "## Scene 1\nLocation: <>"}
+    )[1]["content"]
+    assert "the approved detailed outline wins" in draft_prompt
+    assert "do not repeat events it already shows" in draft_prompt
+    memory_prompt = prompts.memory_update_messages(
+        {"chapter_number": 3, "chapter_draft": "Some chapter text."}
+    )[1]["content"]
+    assert "Cover the whole chapter" in memory_prompt
+
+
 def test_chapter_roles_are_available(client: TestClient) -> None:
     roles = {role["role_id"]: role for role in client.get("/api/models").json()["roles"]}
 
@@ -1106,6 +1140,8 @@ def test_memory_is_stored_only_after_chapter_approval(
     before = app_client.get("/api/workflows/memory").json()
     assert before["summaries"] == []
     assert before["facts"] == []
+    # Clues stay active until an approved chapter records the payoff.
+    assert before["clues"][0]["resolution_status"] == "active"
 
     approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert approved.status_code == 200, approved.text
@@ -1117,6 +1153,10 @@ def test_memory_is_stored_only_after_chapter_approval(
     )
     assert overview["knowledge"][0]["character"] == "Mara Ellison"
     assert overview["knowledge"][0]["fact"] == "The diary describes murders."
+    reader = [row for row in overview["knowledge"] if row["character"] == "Reader"]
+    assert reader and "diary" in reader[0]["fact"]
+    # CharacterKnowledge rows do not show up again as "known by" facts.
+    assert not any(row["predicate"] == "known by" for row in overview["facts"])
     assert overview["events"][0]["title"] == "The diary is found"
     assert overview["threads"][0]["title"] == "Who wrote the diary"
     assert overview["threads"][0]["status"] == "open"
@@ -1124,6 +1164,7 @@ def test_memory_is_stored_only_after_chapter_approval(
         "The floor is wet before any fog."
     ]
     assert clue["introduced_chapter"] == 1
+    assert clue["resolution_status"] == "active"
     assert overview["updates"][0]["chapter_number"] == 1
     assert overview["updates"][0]["counts"]["facts"] == 1
     assert overview["updates"][0]["counts"]["events"] == 1
@@ -1143,6 +1184,8 @@ def test_next_chapter_receives_stored_memory(
     assert "Mara Ellison found the diary" in context
     assert "Who knows what" in context
     assert "The diary describes murders." in context
+    assert "Reader (knows)" in context
+    assert "known by" not in context
     assert "Who wrote the diary" in context
     assert "The floor is wet before any fog." in context
 
@@ -1374,6 +1417,74 @@ def test_a_short_chapter_draft_is_retried_and_flagged(
     assert "below the required minimum" in ready["warning"]
 
 
+def test_a_short_draft_is_expanded_instead_of_rewritten(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    save_limits(app_client, min_words=5000, max_words=6000)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    draft_prompts = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts
+        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+    ]
+    assert len(draft_prompts) == 2
+    # The automatic retry writes the chapter from the start again.
+    assert "Write the chapter again from the start" in draft_prompts[1]
+    assert "Expand the previous draft below" not in draft_prompts[1]
+    short_draft = step(ready, "chapter_draft")["output"]
+    assert len(short_draft.split()) == 12
+    assert ready["warning"] is not None
+
+    # "Write this step again" on a short draft expands the stored draft.
+    prompts_before = len(fake_model.prompts)
+    response = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/steps/chapter_draft/regenerate"
+    )
+    assert response.status_code == 200, response.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    new_prompts = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts[prompts_before:]
+        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+    ]
+    assert new_prompts
+    assert "Expand the previous draft below" in new_prompts[0]
+    assert f"Previous draft:\n{short_draft}" in new_prompts[0]
+    assert step(ready, "chapter_draft")["output"] == (
+        "Mara climbed to the lamp room before dawn and opened the diary. "
+        "She read the entry twice."
+    )
+    assert step(ready, "memory_update")["status"] == "skipped"
+    assert ready["warning"] is not None
+
+    # "Ask for changes" on a short draft expands it and keeps the changes.
+    stored = step(ready, "chapter_draft")["output"]
+    prompts_before = len(fake_model.prompts)
+    revised = app_client.post(
+        f"/api/workflows/runs/{run['run_id']}/revise",
+        json={"note": "Name the keeper."},
+    )
+    assert revised.status_code == 200, revised.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    revise_prompts = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts[prompts_before:]
+        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+    ]
+    assert revise_prompts
+    assert "Expand the previous draft below" in revise_prompts[0]
+    assert "Name the keeper." in revise_prompts[0]
+    assert f"Previous draft:\n{stored}" in revise_prompts[0]
+    assert "unless the author's change requests say otherwise" in revise_prompts[0]
+    assert ready["revisions"] == ["Name the keeper."]
+    assert ready["has_previous"] is True
+
+
 def test_a_long_chapter_draft_is_retried_and_flagged(
     app_client: TestClient, configured: AppSettings, fake_model: FakeModel
 ) -> None:
@@ -1395,3 +1506,83 @@ def test_a_long_chapter_draft_is_retried_and_flagged(
     assert step(ready, "memory_update")["status"] == "done"
     assert ready["warning"] is not None
     assert "above the set maximum" in ready["warning"]
+
+def test_chapter_context_has_style_world_cast_and_no_master_plot(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    from app.workflows import engine
+
+    approve_plot(app_client)
+    style = launch_folder / "StoryBible" / "style_guide.md"
+    style.write_text(
+        "# Writing style guide\n\nThird person limited, past tense. Short sentences.\n",
+        encoding="utf-8",
+    )
+    run = start_chapter(app_client, 1)
+    ready = waiting_at(app_client, run["run_id"], "outline_approval")
+    context = step(ready, "context")["output"]
+    assert "Third person limited" in context
+    assert "World rules (follow them):" in context
+    assert "The diary rule" in context
+    assert "Blackrock Island" in context
+    assert "Character: Mara Ellison" in context
+    assert "Master plot:" not in context
+    assert "## Plot point" not in context
+
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    waiting_at(app_client, run["run_id"], "approval")
+    draft_prompts = [
+        prompt[-1]["content"]
+        for prompt in fake_model.prompts
+        if "write the complete draft of chapter" in prompt[-1]["content"]
+    ]
+    assert draft_prompts
+    draft_text = draft_prompts[-1]
+    assert "Third person limited" in draft_text
+    assert "Approved outline for this chapter from the plot plan" not in draft_text
+    assert "Master plot:" not in draft_text
+    rebuilt = engine._chapter_context(launch_folder, 1, include_plan_outline=False)
+    assert "Third person limited" in rebuilt
+    assert "Master plot:" not in rebuilt
+
+
+def test_memory_keeps_newest_facts_and_hides_knowledge_rows(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    from app.database.models import StoryFact
+    from app.database.session import project_id_from_root, session_scope
+    from app.workflows import engine
+
+    approve_plot(app_client)
+    project_id = project_id_from_root(launch_folder)
+    with session_scope(launch_folder) as session:
+        for index in range(1, 71):
+            session.add(StoryFact(
+                project_id=project_id,
+                category="event",
+                subject=f"Thing {index}",
+                predicate="is",
+                object=f"value {index}",
+                source_chapter=1,
+                is_approved=True,
+            ))
+        session.add(StoryFact(
+            project_id=project_id,
+            category="knowledge",
+            subject="A hidden knowledge row",
+            predicate="known by",
+            object="Mara Ellison",
+            source_chapter=1,
+            is_approved=True,
+        ))
+    context = engine._chapter_context(launch_folder, 9)
+    assert "Thing 70 is value 70" in context
+    assert "Thing 1 is value 1" not in context
+    assert "known by" not in context
+    assert "A hidden knowledge row" not in context

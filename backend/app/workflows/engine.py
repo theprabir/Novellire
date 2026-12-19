@@ -715,6 +715,17 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
             data["concept"] = concept.summary
     if run.workflow_type in (CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE):
         data["chapter_context"] = _text(steps, "context")
+        if run.workflow_type == CHAPTER_WORKFLOW_TYPE and data.get("approved_outline"):
+            # After outline approval the detailed outline is the plan. Build the
+            # draft context without the competing plot-plan outline, and rebuild
+            # it so outline changes are reflected.
+            try:
+                number = int(data.get("chapter_number") or 1)
+                data["chapter_context"] = _chapter_context(
+                    root, number, include_plan_outline=False
+                )
+            except Exception:
+                logger.exception("Could not rebuild the chapter context")
         text = _text(steps, "chapter_outline")
         if text:
             data["chapter_outline"] = text
@@ -1547,7 +1558,30 @@ def _revise_at_approval(
     history.append(note_text)
     # Keep only the latest few change requests so the prompt does not grow forever.
     data[revisions_key] = history[-5:]
+    data.pop("previous_draft", None)
+    data.pop("length_retry", None)
     steps = _steps(root, run_id)
+    if (
+        run.workflow_type == CHAPTER_WORKFLOW_TYPE
+        and "chapter_draft" not in keep_steps
+    ):
+        current = _text(steps, "chapter_draft")
+        minimum = _chapter_minimum_words(root, data)
+        maximum = _chapter_maximum_words(root, data)
+        words = len(current.split())
+        if (
+            current.strip()
+            and isinstance(minimum, int) and minimum > 0
+            and words < minimum
+        ):
+            # A short chapter draft is expanded with the requested changes.
+            data["previous_draft"] = current
+            data["length_retry"] = {
+                "words": words,
+                "minimum": minimum,
+                "maximum": maximum,
+                "direction": "short",
+            }
     previous = dict(data.get("previous_outputs") or {})
     for step in steps:
         if step.step_key not in keep_steps and step.output:
@@ -1701,7 +1735,9 @@ def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
                 ),
                 is_red_herring=bool(clue.get("is_red_herring")),
                 resolved_chapter=resolved,
-                resolution_status="resolved" if resolved else "active",
+                # A planned resolution is not a written payoff. Clues stay active
+                # until an approved chapter records the resolution.
+                resolution_status="active",
                 is_approved=True,
             ))
         for entry in timeline:
@@ -1964,8 +2000,13 @@ def approved_chapters(root: Path) -> list[dict[str, Any]]:
         return result
 
 
-def _previous_chapter_block(row: Chapter) -> str:
-    """One earlier approved chapter for a prompt, labelled honestly when shortened."""
+def _previous_chapter_block(row: Chapter, *, latest: bool = False) -> str:
+    """One earlier approved chapter for a prompt, labelled honestly when shortened.
+
+    Earlier chapters give their ending (the last 6000 characters), because the
+    ending carries the facts and decisions the next chapter must continue. The
+    label says plainly when the text is an ending only.
+    """
 
     content = row.approved_content or ""
     if len(content) <= 6000:
@@ -1973,17 +2014,52 @@ def _previous_chapter_block(row: Chapter) -> str:
             f"Previous approved chapter {row.chapter_number}"
             f" ({row.title or 'no title'}), complete"
         )
+        body = content
     else:
         label = (
             f"Previous approved chapter {row.chapter_number}"
-            f" ({row.title or 'no title'}), shortened for the prompt: "
-            f"first 6000 of {len(content)} characters"
+            f" ({row.title or 'no title'}), ending only: last 6000 of "
+            f"{len(content)} characters"
         )
-    return f"{label}:\n{content[:6000]}"
+        body = content[-6000:]
+    return f"{label}:\n{body}"
 
 
-def _chapter_context(root: Path, chapter_number: int) -> str:
+def _style_guide_text(root: Path) -> str:
+    """The author's writing style guide, without its empty template heading."""
+
+    path = root / "StoryBible" / "style_guide.md"
+    if not path.is_file():
+        return ""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    lines = raw.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        if not line or line.startswith("#"):
+            index += 1
+            continue
+        break
+    return "\n".join(lines[index:]).strip()
+
+
+def _is_knowledge_fact(row: StoryFact) -> bool:
+    """True for the hidden fact row behind a CharacterKnowledge entry."""
+
+    return (
+        str(row.category or "").strip().lower() == "knowledge"
+        or str(row.predicate or "").strip().lower() == "known by"
+    )
+
+
+def _chapter_context(
+    root: Path, chapter_number: int, *, include_plan_outline: bool = True
+) -> str:
     """Build the targeted context for one chapter (the Context Builder step)."""
+
     parts: list[str] = []
     plan = latest_plan(root)
     bible = latest_bible(root)
@@ -1993,27 +2069,77 @@ def _chapter_context(root: Path, chapter_number: int) -> str:
             if int(entry.get("chapter_number") or 0) == chapter_number:
                 outline_entry = entry
                 break
+    with session_scope(root) as session:
+        previous = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.chapter_number < chapter_number)
+            .where(Chapter.is_approved == True)  # noqa: E712
+            .order_by(Chapter.chapter_number)
+        ).all()
+        entries = session.scalars(
+            select(TimelineEntry)
+            .where(TimelineEntry.project_id == _project_id(root))
+            .where(TimelineEntry.related_chapter == chapter_number)
+        ).all()
+        memory = _memory_lines(session, _project_id(root), chapter_number)
+    entry_text = _plan_outline_text(outline_entry) if outline_entry is not None else ""
+    latest_text = str(previous[-1].approved_content or "") if previous else ""
     if bible is not None:
         lines = [f"Approved Story Bible: {bible.title}", bible.overview]
         characters = json.loads(bible.characters_data or "[]")
-        wanted = set()
+        wanted: set[str] = set()
         if outline_entry is not None:
             raw = str(outline_entry.get("characters") or "")
             wanted = {name.strip().lower() for name in raw.split(",") if name.strip()}
-        shown = [
-            item for item in characters
-            if not wanted or str(item.get("name") or "").lower() in wanted
-        ]
+        shown = []
+        for item in characters:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lower()
+            if not name:
+                continue
+            if (
+                name in wanted
+                or name in entry_text.lower()
+                or name in latest_text.lower()
+            ):
+                shown.append(item)
+        if not shown:
+            shown = characters
         lines.append(_format_sections(shown, "Character", "name"))
         parts.append("\n".join(line for line in lines if line))
-    if outline_entry is not None:
+        world = json.loads(bible.world_data or "{}") or {}
+        rules = [item for item in (world.get("rules") or []) if isinstance(item, dict)]
+        if rules:
+            parts.append(
+                "World rules (follow them):\n"
+                + _format_sections(rules, "Rule", "name")
+            )
+        locations = [
+            item for item in (world.get("locations") or []) if isinstance(item, dict)
+        ]
+        if locations:
+            parts.append(
+                "Locations:\n" + _format_sections(locations, "Location", "name")
+            )
+        relationships = json.loads(bible.relationships_data or "[]")
+        if relationships:
+            parts.append(
+                "Character relationships:\n"
+                + _format_sections(relationships, "Relationship", "name")
+            )
+    style = _style_guide_text(root)
+    if style:
         parts.append(
-            "Approved outline for this chapter from the plot plan:\n"
-            + _plan_outline_text(outline_entry)
+            "Writing style guide (follow it: point of view, tense, voice and "
+            "prose rules):\n" + style
+        )
+    if outline_entry is not None and include_plan_outline:
+        parts.append(
+            "Approved outline for this chapter from the plot plan:\n" + entry_text
         )
     if plan is not None:
-        if plan.master_plot:
-            parts.append(f"Master plot:\n{plan.master_plot}")
         clues = [
             item for item in json.loads(plan.clues_data or "[]")
             if _chapter_number(str(item.get("introduced_chapter", ""))) == chapter_number
@@ -2024,30 +2150,17 @@ def _chapter_context(root: Path, chapter_number: int) -> str:
                 "Clues placed in this chapter:\n"
                 + _format_sections(clues, "Clue", "label")
             )
-    with session_scope(root) as session:
-        previous = session.scalars(
-            select(Chapter)
-            .where(Chapter.project_id == _project_id(root))
-            .where(Chapter.chapter_number < chapter_number)
-            .where(Chapter.is_approved == True)  # noqa: E712
-            .order_by(Chapter.chapter_number)
-        ).all()
-        for row in previous:
-            content = row.approved_content or ""
-            parts.append(_previous_chapter_block(row))
-        entries = session.scalars(
-            select(TimelineEntry)
-            .where(TimelineEntry.project_id == _project_id(root))
-            .where(TimelineEntry.related_chapter == chapter_number)
-        ).all()
-        if entries:
-            names = "\n".join(
-                f"- {entry.title}: {entry.description or ''}" for entry in entries
-            )
-            parts.append(f"Timeline entries for this chapter:\n{names}")
-        memory = _memory_lines(session, _project_id(root), chapter_number)
-        if memory:
-            parts.append(memory)
+    for index, row in enumerate(previous):
+        parts.append(
+            _previous_chapter_block(row, latest=index == len(previous) - 1)
+        )
+    if entries:
+        names = "\n".join(
+            f"- {entry.title}: {entry.description or ''}" for entry in entries
+        )
+        parts.append(f"Timeline entries for this chapter:\n{names}")
+    if memory:
+        parts.append(memory)
     return "\n\n".join(part for part in parts if part)
 
 
@@ -2066,17 +2179,19 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         lines += [
             f"- Chapter {row.chapter_number}: {row.summary}" for row in summaries
         ]
-    facts = session.scalars(
-        select(StoryFact)
-        .where(StoryFact.project_id == project_id)
-        .where(StoryFact.is_approved == True)  # noqa: E712
-        .where(
-            (StoryFact.source_chapter == None)  # noqa: E711
-            | (StoryFact.source_chapter < before)
-        )
-        .order_by(StoryFact.source_chapter, StoryFact.created_at)
-        .limit(60)
-    ).all()
+    facts = [
+        row for row in session.scalars(
+            select(StoryFact)
+            .where(StoryFact.project_id == project_id)
+            .where(StoryFact.is_approved == True)  # noqa: E712
+            .where(
+                (StoryFact.source_chapter == None)  # noqa: E711
+                | (StoryFact.source_chapter < before)
+            )
+            .order_by(StoryFact.source_chapter, StoryFact.created_at)
+        ).all()
+        if not _is_knowledge_fact(row)
+    ][-60:]
     if facts:
         lines.append("Established story facts from approved chapters:")
         lines += [
@@ -2093,8 +2208,7 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
             | (CharacterKnowledge.learned_chapter < before)
         )
         .order_by(CharacterKnowledge.learned_chapter, CharacterKnowledge.created_at)
-        .limit(60)
-    ).all()
+    ).all()[-60:]
     knowledge_lines = [
         f"- {character.name} ({knowledge.knowledge_type}): {fact.subject}"
         for knowledge, character, fact in joined
@@ -2112,12 +2226,12 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
             | (StoryEvent.source_chapter < before)
         )
         .order_by(StoryEvent.source_chapter, StoryEvent.created_at)
-        .limit(60)
-    ).all()
+    ).all()[-60:]
     if events:
         lines.append("What has happened so far:")
         lines += [
             f"- Chapter {row.source_chapter}: {row.title}"
+            + (f" ({row.story_date})" if row.story_date else "")
             + (f" - {row.description}" if row.description else "")
             for row in events
         ]
@@ -2137,6 +2251,10 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         select(Clue)
         .where(Clue.project_id == project_id)
         .where(Clue.resolution_status == "active")
+        .where(
+            (Clue.introduced_chapter == None)  # noqa: E711
+            | (Clue.introduced_chapter < before)
+        )
         .order_by(Clue.introduced_chapter, Clue.created_at)
     ).all()
     if clues:
@@ -2264,12 +2382,34 @@ def _record_memory(
             ))
         counts["facts"] += 1
 
+    def character_id_for(name: str) -> str:
+        """Find or add the character row for a knowledge subject.
+
+        ``Reader`` is kept as a reserved character row (the audience is not part
+        of the Story Bible cast), and a new named character from approved prose
+        gets a stub row so later chapters can refer to them.
+        """
+        key = name.lower()
+        if key in characters:
+            return characters[key]
+        role = "Reader (audience)" if key == "reader" else "Minor character"
+        row = Character(
+            project_id=project_id,
+            name=name[:100],
+            role=role,
+            is_approved=True,
+        )
+        session.add(row)
+        session.flush()
+        characters[key] = row.character_id
+        return row.character_id
+
     for item in parsed.get("knowledge", []):
         who = str(item.get("name") or "").strip()
         text = _field(item, "fact", "_body")
-        character_id = characters.get(who.lower())
-        if not text or character_id is None:
+        if not who or len(who) > 80 or not text:
             continue
+        character_id = character_id_for(who)
         kind = str(item.get("type") or "knows").strip().lower().replace(" ", "_")
         if kind not in ("knows", "believes", "suspects", "false_belief"):
             kind = "knows"
@@ -2395,22 +2535,42 @@ def _record_memory(
         label = str(item.get("name") or "").strip()
         if not label:
             continue
-        description = plan_labels.get(label.lower())
-        if not description:
-            continue
-        clue = session.scalars(
-            select(Clue).where(
-                Clue.project_id == project_id, Clue.description == description
-            )
-        ).first()
-        if clue is None:
-            continue
         action = str(item.get("action") or "").strip().lower()
+        description = plan_labels.get(label.lower())
+        clue = None
+        if description:
+            clue = session.scalars(
+                select(Clue).where(
+                    Clue.project_id == project_id, Clue.description == description
+                )
+            ).first()
+        if clue is None:
+            clue = session.scalars(
+                select(Clue).where(
+                    Clue.project_id == project_id, Clue.description == label
+                )
+            ).first()
+        if clue is None:
+            # A clue the memory found in this chapter that the plan did not list.
+            resolved = action == "resolved"
+            session.add(Clue(
+                project_id=project_id,
+                description=label,
+                introduced_chapter=None if resolved else number,
+                resolved_chapter=number if resolved else None,
+                resolution_status="resolved" if resolved else "active",
+                is_approved=True,
+            ))
+            counts["clues"] += 1
+            continue
         if action == "resolved":
             clue.resolved_chapter = number
             clue.resolution_status = "resolved"
-        elif action == "introduced" and clue.introduced_chapter is None:
-            clue.introduced_chapter = number
+        elif action in ("introduced", "advanced"):
+            if clue.introduced_chapter is None or number < clue.introduced_chapter:
+                clue.introduced_chapter = number
+            if action == "introduced":
+                clue.resolution_status = "active"
         clue.version += 1
         clue.updated_at = _now()
         session.add(clue)
@@ -2454,6 +2614,7 @@ def memory_overview(root: Path) -> dict[str, Any]:
                 .where(StoryFact.is_approved == True)  # noqa: E712
                 .order_by(StoryFact.source_chapter, StoryFact.created_at)
             ).all()
+            if not _is_knowledge_fact(row)
         ]
         joined = session.execute(
             select(CharacterKnowledge, Character, StoryFact)
@@ -2562,6 +2723,8 @@ def story_impact(root: Path, query: str) -> dict[str, Any]:
             if mentions(row.name, row.role, row.motivations, row.secrets):
                 found.append(hit("Character", row.name, row.role or "Story Bible character"))
         for row in rows(StoryFact):
+            if _is_knowledge_fact(row):
+                continue
             if mentions(row.subject, row.predicate, row.object):
                 found.append(hit(
                     "Fact", f"{row.subject} {row.predicate} {row.object}",
@@ -3455,8 +3618,33 @@ def regenerate_step(
     elif run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
         if step_key in ("repair", "repair2", "proofreading"):
             reset_keys.add("memory_update")
+    updated_data: str | None = None
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step_key == "chapter_draft":
+        data = _load_json(run.input_data)
+        current = _text(steps, "chapter_draft")
+        minimum = _chapter_minimum_words(root, data)
+        maximum = _chapter_maximum_words(root, data)
+        words = len(current.split())
+        data.pop("previous_draft", None)
+        data.pop("length_retry", None)
+        if (
+            current.strip()
+            and isinstance(minimum, int) and minimum > 0
+            and words < minimum
+        ):
+            # A short draft is expanded, not thrown away and written fresh.
+            data["previous_draft"] = current
+            data["length_retry"] = {
+                "words": words,
+                "minimum": minimum,
+                "maximum": maximum,
+                "direction": "short",
+            }
+        updated_data = _json(data)
     ids = [step.step_id for step in steps if step.step_key in reset_keys]
     _reset_steps(root, ids, clear_output=True)
+    if updated_data is not None:
+        return _resume(root, data_dir, run_id, input_data=updated_data)
     return _resume(root, data_dir, run_id)
 
 
@@ -3483,6 +3671,8 @@ def restore_previous(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
                 finished_at=_now(),
             )
     data.pop("previous_outputs", None)
+    data.pop("previous_draft", None)
+    data.pop("length_retry", None)
     return _resume(root, data_dir, run_id, input_data=_json(data))
 
 
