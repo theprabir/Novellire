@@ -573,6 +573,10 @@ class WorkflowRunSummary(BaseModel):
     warning: str | None = Field(
         default=None, description="A plain caution about the stored result, such as a short draft."
     )
+    local_checks: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Simple local checks on the chapter draft, such as word count or stray notes.",
+    )
     has_previous: bool = Field(
         default=False,
         description="True when earlier step results are saved and can be restored.",

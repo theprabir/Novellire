@@ -586,13 +586,17 @@ def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "before any prose is written. First line: the chapter title as "
         "'Title: <>'. Then for each scene use exactly this format:\n\n"
         "## Scene 1\n"
-        "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nObjective: <>\n"
-        "Conflict: <>\nNew information: <>\nOutcome: <>\nTransition: <>\n\n"
-        "Repeat with Scene 2, Scene 3 and so on. Keep every scene tied to the "
-        "approved outline. Do not write the chapter prose. Continue from where the "
-        "latest previous approved chapter ends; do not plan scenes that retell "
-        "events it already shows. If the author asked for changes that conflict "
-        "with the plot-plan outline, follow the author's changes."
+        "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nTarget words: <>\n"
+        "Objective: <>\nConflict: <>\nNew information: <>\nOutcome: <>\n"
+        "Transition: <>\n\n"
+        "Repeat with Scene 2, Scene 3 and so on. Plan 3 to 6 scenes, each with a "
+        "'Target words' number between 900 and 1,400. The scene targets must add up "
+        "to the chapter goal. Group the scenes so scenes 1 to the midpoint are part 1 "
+        "and the rest are part 2. Keep every scene tied to the approved outline. Do "
+        "not write the chapter prose. Continue from where the latest previous "
+        "approved chapter ends; do not plan scenes that retell events it already "
+        "shows. If the author asked for changes that conflict with the plot-plan "
+        "outline, follow the author's changes."
         + _chapter_length_note(data, outline=True)
     )
     note = _revision_note({**data, "revisions": data.get("outline_revisions")}, "the outline")
@@ -683,6 +687,141 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
                     f"and make it at least {floor} words long. Expand every scene with "
                     "full dialogue, description and interior thought instead of summarising it."
                 )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def _draft_outline_parts(data: dict[str, Any]) -> list[str]:
+    parts = [_chapter_context_block(data)]
+    outline = str(data.get("approved_outline") or data.get("chapter_outline") or "")
+    if outline:
+        parts.append(
+            "The approved detailed outline. Follow it scene by scene. If the story "
+            "context contains a different chapter outline from the plot plan, the "
+            "approved detailed outline wins. Continue from the end of the latest "
+            "previous approved chapter and do not repeat events it already shows:\n"
+            + outline
+        )
+    return parts
+
+
+def _part_length_phrase(data: dict[str, Any]) -> str:
+    target = data.get("part_target_words")
+    floor = data.get("part_min_words")
+    if not isinstance(target, int) or target <= 0:
+        return ""
+    text = f" Aim for about {target:,} words"
+    if isinstance(floor, int) and floor > 0:
+        text += f" (at least {floor:,} words)"
+    return text + "."
+
+
+def chapter_draft_part1_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _draft_outline_parts(data)
+    scene_text = str(
+        data.get("part_scenes") or "the first half of the approved outline"
+    )
+    parts.append(
+        f"Task: write part 1 of 2 of the draft of chapter "
+        f"{data.get('chapter_number') or '?'}. Write only this first part: "
+        f"{scene_text}.{_part_length_phrase(data)} Start directly in the story "
+        "where the approved outline begins. Write continuous natural prose for "
+        "these scenes only: no chapter title, no scene labels, no part numbers, "
+        "no notes to the author, no word counts and no summary of the plan. Stop "
+        "after the last beat of the final scene for this part and do not write "
+        "the later scenes. Respect the approved outline, the writing style guide "
+        "(point of view, tense and voice) and the Story Bible. Keep mystery "
+        "information boundaries: a character must not know what they have not "
+        "learned yet."
+    )
+    note = _revision_note(data, "the draft")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def chapter_draft_part2_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _draft_outline_parts(data)
+    tail = str(data.get("previous_part_text") or "").strip()
+    if tail:
+        parts.append(
+            "The last words already written in part 1. Continue directly from "
+            "this ending; do not repeat it:\n" + tail
+        )
+    scene_text = str(
+        data.get("part_scenes") or "the rest of the chapter from the approved outline"
+    )
+    parts.append(
+        f"Task: write part 2 of 2 of the draft of chapter "
+        f"{data.get('chapter_number') or '?'}. Part 1 is already written. Write "
+        f"only this second part: {scene_text}.{_part_length_phrase(data)} "
+        "Continue directly from the last sentence of part 1, without repeating "
+        "it, and cover the remaining scenes of the approved outline through the "
+        "chapter's final beat and ending. Write continuous natural prose only: no "
+        "chapter title, no scene labels, no part numbers, no notes to the author, "
+        "no word counts and no summary of the plan. Respect the approved outline, "
+        "the writing style guide (point of view, tense and voice) and the Story "
+        "Bible. Keep mystery information boundaries: a character must not know "
+        "what they have not learned yet."
+    )
+    note = _revision_note(data, "the draft")
+    if note:
+        parts.append(note)
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def chapter_draft_extension_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _draft_outline_parts(data)
+    draft = str(data.get("previous_draft") or "").strip()
+    needed = data.get("length_needed")
+    needed_text = (
+        f" about {needed:,} more words"
+        if isinstance(needed, int) and needed > 0
+        else " more words"
+    )
+    if draft:
+        parts.append("The chapter draft so far:\n" + draft)
+    parts.append(
+        "Task: the chapter draft above is too short. Write ONLY new prose that "
+        f"continues from its final sentence and adds{needed_text}. Add new "
+        "paragraphs to deepen the scenes that feel thinnest, using dialogue, "
+        "sensory detail, interior thought and action. Do not repeat text already "
+        "written, do not rewrite the draft, do not add notes, labels, word counts "
+        "or a summary, and keep every established fact and name. The new prose "
+        "will be added directly after the draft."
+    )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
+def chapter_draft_trim_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _draft_outline_parts(data)
+    draft = str(data.get("previous_draft") or "").strip()
+    maximum = data.get("chapter_max_words")
+    limit = (
+        f" to at most {maximum:,} words"
+        if isinstance(maximum, int) and maximum > 0
+        else ""
+    )
+    if draft:
+        parts.append("The chapter draft to tighten:\n" + draft)
+    parts.append(
+        f"Task: tighten the chapter draft above{limit}. Remove repetition and "
+        "excess description, but keep every scene, every plot event, key dialogue "
+        "and the ending. Do not add new plot. Write the complete tightened chapter "
+        "text only as natural prose: no chapter title, no scene labels, no notes "
+        "to the author, no word counts and no summary of the plan."
+    )
     return [
         {"role": "system", "content": _BASE},
         {"role": "user", "content": "\n\n".join(p for p in parts if p)},
@@ -987,6 +1126,14 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return chapter_outline_messages(data)
     if step_key == "chapter_draft":
         return chapter_draft_messages(data)
+    if step_key == "chapter_draft_part1":
+        return chapter_draft_part1_messages(data)
+    if step_key == "chapter_draft_part2":
+        return chapter_draft_part2_messages(data)
+    if step_key == "chapter_draft_extension":
+        return chapter_draft_extension_messages(data)
+    if step_key == "chapter_draft_trim":
+        return chapter_draft_trim_messages(data)
     if step_key == "audit_plot":
         return audit_plot_messages(data)
     if step_key == "audit_continuity":
@@ -1019,7 +1166,11 @@ __all__ = [
     "audit_style_messages",
     "bible_section_messages",
     "brainstorm_messages",
+    "chapter_draft_extension_messages",
     "chapter_draft_messages",
+    "chapter_draft_part1_messages",
+    "chapter_draft_part2_messages",
+    "chapter_draft_trim_messages",
     "chapter_outline_messages",
     "chapters_messages",
     "concept_messages",

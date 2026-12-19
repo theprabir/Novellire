@@ -73,7 +73,7 @@ from app.models import selection
 from app.models.usage import estimate_tokens, record
 from app.projects.layout import ProjectLayout
 from app.projects.marker import ProjectSettingsDocument
-from app.workflows import prompts
+from app.workflows import checks, prompts
 
 logger = get_logger("workflows")
 
@@ -281,11 +281,12 @@ def _chapter_goal_words(root: Path, data: dict[str, Any]) -> int | None:
     if isinstance(target, int) and target > 0:
         return target
     maximum = _chapter_maximum_words(root, data)
-    if maximum is not None:
-        return max(floor or 1, maximum)
     if floor:
-        return round(floor * 1.15)
-    return None
+        goal = round(floor * 1.12)
+        if maximum is not None:
+            goal = min(goal, maximum)
+        return goal
+    return maximum
 
 
 def _chapter_count_problem(
@@ -481,6 +482,15 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
         "research_notes": _research_notes(root),
         "problem": problem,
         "warning": _run_warning(root, run, steps),
+        "local_checks": [
+            {
+                "severity": str(item.get("severity") or ""),
+                "check": str(item.get("check") or ""),
+                "message": str(item.get("message") or ""),
+            }
+            for item in data.get("local_checks") or []
+            if isinstance(item, dict)
+        ],
         "has_previous": bool(data.get("previous_outputs"))
         and run.status != STATUS_COMPLETED,
         "started_at": run.started_at,
@@ -503,7 +513,7 @@ def _run_warning(
     data = _load_json(run.input_data)
     minimum = _chapter_minimum_words(root, data)
     maximum = _chapter_maximum_words(root, data)
-    words = len(draft.split())
+    words = checks.prose_word_count(draft)
     if isinstance(minimum, int) and minimum > 0 and words < minimum:
         return (
             f"This draft is {words:,} words, below the required minimum of {minimum:,} "
@@ -950,7 +960,7 @@ async def _ask_step(
         raise NovellireError(chosen.reason or WorkflowModelError.default_message)
 
     messages = prompts.messages_for_step(step_key, prompt_data)
-    max_attempts = 3
+    max_attempts = 2
     for attempt in range(1, max_attempts + 1):
         reported = model_client.StreamUsage()
         parts: list[str] = []
@@ -1035,6 +1045,164 @@ def _skip_editorial_second_repair(root: Path, run_id: str) -> None:
             )
 
 
+def _draft_part_targets(prompt_data: dict[str, Any]) -> tuple[int | None, int | None]:
+    """Word targets for the two writing parts of one chapter."""
+
+    goal = prompt_data.get("chapter_goal_words")
+    if not isinstance(goal, int) or goal <= 0:
+        minimum = prompt_data.get("chapter_min_words")
+        if isinstance(minimum, int) and minimum > 0:
+            goal = round(minimum * 1.12)
+        else:
+            maximum = prompt_data.get("chapter_max_words")
+            if isinstance(maximum, int) and maximum > 0:
+                goal = round(maximum * 0.9)
+    if not isinstance(goal, int) or goal <= 0:
+        return None, None
+    first = max(1, round(goal / 2))
+    return first, max(1, goal - first)
+
+
+def _failure_message(exc: Exception) -> str:
+    if isinstance(exc, NovellireError):
+        return exc.message
+    return "The extra writing call could not finish."
+
+
+async def _run_chapter_draft(
+    root: Path,
+    data_dir: Path,
+    run: WorkflowRun,
+    prompt_data: dict[str, Any],
+    role: str,
+) -> str:
+    """Write one chapter in two parts, clean it locally and check its length.
+
+    Part 1 is saved in the run data as a checkpoint. If part 2 fails or the
+    application stops, the retry continues from part 2 only.
+    """
+
+    data = _load_json(run.input_data)
+    outline = str(prompt_data.get("approved_outline") or "")
+    scene_count = checks.outline_scene_count(outline)
+    if scene_count >= 2:
+        first_half = (scene_count + 1) // 2
+        part1_scenes = (
+            f"scenes 1 to {first_half} of the approved outline (the first half)"
+        )
+        part2_scenes = (
+            f"scenes {first_half + 1} to {scene_count} of the approved outline "
+            "(the rest of the chapter)"
+        )
+    else:
+        part1_scenes = "the opening half of the chapter, following the approved outline"
+        part2_scenes = (
+            "the rest of the chapter from where part 1 stops through the final beat "
+            "and ending"
+        )
+    target1, target2 = _draft_part_targets(prompt_data)
+    part1 = str(data.get("draft_part_1") or "").strip()
+    if not part1:
+        p1_data = {
+            **prompt_data,
+            "part_scenes": part1_scenes,
+            "part_target_words": target1,
+            "part_min_words": round(target1 * 0.85) if target1 else None,
+        }
+        raw1 = await _ask_step(data_dir, "chapter_draft_part1", p1_data, role)
+        part1 = checks.strip_model_artifacts(raw1)
+        if not part1:
+            raise NovellireError(
+                "The model returned no chapter text for part 1. Try again, or choose "
+                "another model in Settings."
+            )
+        stored = _load_json((_get_run(root, run.run_id) or run).input_data)
+        stored["draft_part_1"] = part1
+        stored["draft_part_1_words"] = checks.prose_word_count(part1)
+        _set_run(root, run.run_id, input_data=_json(stored))
+    p2_data = {
+        **prompt_data,
+        "part_scenes": part2_scenes,
+        "part_target_words": target2,
+        "part_min_words": round(target2 * 0.85) if target2 else None,
+        "previous_part_text": checks.tail_words(part1, 250),
+    }
+    raw2 = await _ask_step(data_dir, "chapter_draft_part2", p2_data, role)
+    part2 = checks.strip_model_artifacts(raw2)
+    draft = checks.strip_model_artifacts(
+        "\n\n".join(part for part in (part1, part2) if part).strip()
+    )
+    minimum = prompt_data.get("chapter_min_words")
+    maximum = prompt_data.get("chapter_max_words")
+    extra_findings: list[dict[str, str]] = []
+    words = checks.prose_word_count(draft)
+
+    if isinstance(minimum, int) and minimum > 0 and words < minimum:
+        needed = max(minimum - words + 100, 150)
+        try:
+            ext_raw = await _ask_step(
+                data_dir,
+                "chapter_draft_extension",
+                {**prompt_data, "previous_draft": draft, "length_needed": needed},
+                role,
+            )
+            extension = checks.strip_model_artifacts(ext_raw)
+        except Exception as exc:
+            extension = ""
+            extra_findings.append({
+                "severity": "high",
+                "check": "extension",
+                "message": (
+                    "The extra writing call to lengthen the short draft failed: "
+                    + _failure_message(exc)
+                ),
+            })
+        if extension:
+            candidate = checks.strip_model_artifacts(draft + "\n\n" + extension)
+            candidate_words = checks.prose_word_count(candidate)
+            if candidate_words > words:
+                draft, words = candidate, candidate_words
+    elif isinstance(maximum, int) and maximum > 0 and words > maximum:
+        try:
+            trim_raw = await _ask_step(
+                data_dir,
+                "chapter_draft_trim",
+                {**prompt_data, "previous_draft": draft},
+                role,
+            )
+            trimmed = checks.strip_model_artifacts(trim_raw)
+        except Exception as exc:
+            trimmed = ""
+            extra_findings.append({
+                "severity": "high",
+                "check": "trim",
+                "message": (
+                    "The extra writing call to tighten the long draft failed: "
+                    + _failure_message(exc)
+                ),
+            })
+        if trimmed and trimmed.lower() != draft.lower():
+            trimmed_words = checks.prose_word_count(trimmed)
+            floor = minimum if isinstance(minimum, int) and minimum > 0 else 0
+            if (
+                trimmed_words > 0
+                and trimmed_words >= floor
+                and abs(trimmed_words - maximum) < abs(words - maximum)
+            ):
+                draft, words = trimmed, trimmed_words
+
+    findings = checks.check_chapter(
+        draft, minimum=minimum, maximum=maximum, outline=outline
+    )
+    stored = _load_json((_get_run(root, run.run_id) or run).input_data)
+    stored.pop("draft_part_1", None)
+    stored.pop("draft_part_1_words", None)
+    stored["draft_words"] = words
+    stored["local_checks"] = [*findings, *extra_findings]
+    _set_run(root, run.run_id, input_data=_json(stored))
+    return draft
+
+
 async def _run_model_step(
     root: Path, data_dir: Path, run: WorkflowRun, step: WorkflowStep
 ) -> bool:
@@ -1050,39 +1218,17 @@ async def _run_model_step(
     roles = STEP_ROLES_BY_WORKFLOW.get(run.workflow_type, {})
     prompt_data = _prompt_data(root, run)
     try:
-        text = await _ask_step(data_dir, step.step_key, prompt_data, roles[step.step_key])
-        if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step.step_key == "chapter_draft":
-            minimum = prompt_data.get("chapter_min_words")
-            maximum = prompt_data.get("chapter_max_words")
-            words = len(text.split())
-            below = isinstance(minimum, int) and minimum > 0 and words < minimum
-            above = isinstance(maximum, int) and maximum > 0 and words > maximum
-            if below or above:
-                # One automatic retry with a clear length warning; keep the closer draft.
-                first_text, first_words = text, words
-                retry_data = {
-                    **prompt_data,
-                    "length_retry": {
-                        "words": words,
-                        "minimum": minimum,
-                        "maximum": maximum,
-                        "direction": "long" if above else "short",
-                    },
-                }
-                try:
-                    second = await _ask_step(
-                        data_dir, step.step_key, retry_data, roles[step.step_key]
-                    )
-                except Exception:
-                    second = ""
-                second_words = len(second.split())
-                if second.strip() and (
-                    (above and second_words <= first_words)
-                    or (below and second_words >= first_words)
-                ):
-                    text = second
-                else:
-                    text = first_text
+        if (
+            run.workflow_type == CHAPTER_WORKFLOW_TYPE
+            and step.step_key == "chapter_draft"
+        ):
+            text = await _run_chapter_draft(
+                root, data_dir, run, prompt_data, roles[step.step_key]
+            )
+        else:
+            text = await _ask_step(
+                data_dir, step.step_key, prompt_data, roles[step.step_key]
+            )
     except Exception as exc:
         if isinstance(exc, NovellireError):
             message = exc.message
@@ -1128,7 +1274,7 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
                 if (
                     isinstance(minimum, int)
                     and minimum > 0
-                    and len(draft.split()) < minimum
+                    and checks.prose_word_count(draft) < minimum
                 ):
                     _set_step(
                         root,
@@ -1565,23 +1711,11 @@ def _revise_at_approval(
         run.workflow_type == CHAPTER_WORKFLOW_TYPE
         and "chapter_draft" not in keep_steps
     ):
-        current = _text(steps, "chapter_draft")
-        minimum = _chapter_minimum_words(root, data)
-        maximum = _chapter_maximum_words(root, data)
-        words = len(current.split())
-        if (
-            current.strip()
-            and isinstance(minimum, int) and minimum > 0
-            and words < minimum
+        # A new draft writes both parts again and makes fresh local checks.
+        for key in (
+            "draft_part_1", "draft_part_1_words", "draft_words", "local_checks",
         ):
-            # A short chapter draft is expanded with the requested changes.
-            data["previous_draft"] = current
-            data["length_retry"] = {
-                "words": words,
-                "minimum": minimum,
-                "maximum": maximum,
-                "direction": "short",
-            }
+            data.pop(key, None)
     previous = dict(data.get("previous_outputs") or {})
     for step in steps:
         if step.step_key not in keep_steps and step.output:
@@ -2942,7 +3076,7 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
     outline = str(data.get("approved_outline") or _text(steps, "chapter_outline"))
     approval = next((s for s in steps if s.step_key == "approval"), None)
     parsed = _parse_memory_sections(_text(steps, "memory_update"))
-    word_count = len(draft.split())
+    word_count = checks.prose_word_count(draft)
     title = _outline_title(outline)
 
     with session_scope(root) as session:
@@ -3621,25 +3755,11 @@ def regenerate_step(
     updated_data: str | None = None
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step_key == "chapter_draft":
         data = _load_json(run.input_data)
-        current = _text(steps, "chapter_draft")
-        minimum = _chapter_minimum_words(root, data)
-        maximum = _chapter_maximum_words(root, data)
-        words = len(current.split())
-        data.pop("previous_draft", None)
-        data.pop("length_retry", None)
-        if (
-            current.strip()
-            and isinstance(minimum, int) and minimum > 0
-            and words < minimum
+        for key in (
+            "previous_draft", "length_retry", "draft_part_1",
+            "draft_part_1_words", "draft_words", "local_checks",
         ):
-            # A short draft is expanded, not thrown away and written fresh.
-            data["previous_draft"] = current
-            data["length_retry"] = {
-                "words": words,
-                "minimum": minimum,
-                "maximum": maximum,
-                "direction": "short",
-            }
+            data.pop(key, None)
         updated_data = _json(data)
     ids = [step.step_id for step in steps if step.step_key in reset_keys]
     _reset_steps(root, ids, clear_output=True)
@@ -3673,6 +3793,8 @@ def restore_previous(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
     data.pop("previous_outputs", None)
     data.pop("previous_draft", None)
     data.pop("length_retry", None)
+    for key in ("draft_part_1", "draft_part_1_words", "draft_words", "local_checks"):
+        data.pop(key, None)
     return _resume(root, data_dir, run_id, input_data=_json(data))
 
 

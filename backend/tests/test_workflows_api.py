@@ -78,6 +78,11 @@ class FakeModel:
         self.concept_calls = 0
         self.fail_first_concept = False
         self.block_first_concept = False
+        self.fail_part2_remaining = 0
+        self.part1_calls = 0
+        self.part2_calls = 0
+        self.extension_calls = 0
+        self.trim_calls = 0
 
     async def stream(
         self,
@@ -222,12 +227,60 @@ class FakeModel:
                 "Time: Dawn",
                 "Characters: Mara Ellison",
                 "POV: Mara Ellison",
+                "Target words: 2000",
                 "Objective: Find the diary",
                 "Conflict: The entry names a murder",
                 "New information: The diary is real",
                 "Outcome: Mara reads the entry",
-                "Transition: She reads again",
+                "Transition: She reads the entry a second time",
+                "",
+                "## Scene 2",
+                "Location: Lamp room",
+                "Time: Later that dawn",
+                "Characters: Mara Ellison",
+                "POV: Mara Ellison",
+                "Target words: 2000",
+                "Objective: Understand the entry",
+                "Conflict: The entry names a date",
+                "New information: The murder has not happened yet",
+                "Outcome: Mara locks the lamp room",
+                "Transition: She goes down to the kitchen",
             ])
+        elif "write part 1 of 2 of the draft of chapter" in text.lower():
+            self.part1_calls += 1
+            if "Make the entry colder" in text:
+                answer = (
+                    "# Chapter 1: The lamp room\n\n"
+                    "Wind pressed at the glass. Mara climbed at dawn instead."
+                )
+            else:
+                answer = (
+                    "# Chapter 1: The lamp room\n\n"
+                    "Mara climbed to the lamp room before dawn and opened the diary."
+                )
+        elif "write part 2 of 2 of the draft of chapter" in text.lower():
+            self.part2_calls += 1
+            if self.fail_part2_remaining > 0:
+                self.fail_part2_remaining -= 1
+                raise model_client.ProviderError(
+                    "The AI service stopped before part 2 finished. Try again later."
+                )
+            if "Make the entry colder" in text:
+                answer = "Mara read the entry once as dawn broke."
+            else:
+                answer = "She read the entry twice.\n\nWord count check: about 4,500 words."
+        elif (
+            "write only new prose that continues from its final sentence"
+            in text.lower()
+        ):
+            self.extension_calls += 1
+            answer = (
+                "She counted the wet boards and listened to the fog against the glass. "
+                "The diary lay open in her hands."
+            )
+        elif "tighten the chapter draft above" in text.lower():
+            self.trim_calls += 1
+            answer = "Mara climbed into the lamp room."
         elif "write the complete draft of chapter" in text:
             if "Make the entry colder" in text:
                 answer = "Wind pressed at the glass. Mara climbed at dawn instead."
@@ -1339,8 +1392,8 @@ def test_a_single_step_can_be_written_again_without_rerunning_the_stage(
     assert response.status_code == 200, response.text
     ready = waiting_at(app_client, run["run_id"], "approval")
     assert "Mara climbed" in step(ready, "chapter_draft")["output"]
-    # Only the draft and its memory update ran, not the outline or context.
-    assert len(fake_model.prompts) - prompts_before == 2
+    # Only the two draft parts and the memory update ran, not the outline or context.
+    assert len(fake_model.prompts) - prompts_before == 3
 
     prompts_before = len(fake_model.prompts)
     response = app_client.post(
@@ -1394,7 +1447,83 @@ def test_repeated_change_notes_are_deduplicated(
     assert ready["revisions"] == ["Open in the lamp room at dawn."]
 
 
-def test_a_short_chapter_draft_is_retried_and_flagged(
+def chapter_part_prompts(prompts_list, part: int) -> list[str]:
+    marker = f"write part {part} of 2 of the draft of chapter"
+    return [
+        prompt[-1]["content"]
+        for prompt in prompts_list
+        if marker in prompt[-1]["content"].lower()
+    ]
+
+
+def test_a_chapter_is_written_in_two_parts_and_cleaned_locally(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    save_limits(app_client, min_words=5, max_words=40)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+
+    first = chapter_part_prompts(fake_model.prompts, 1)
+    second = chapter_part_prompts(fake_model.prompts, 2)
+    assert len(first) == 1
+    assert len(second) == 1
+    assert "scenes 1 to 1 of the approved outline" in first[0]
+    assert "scenes 2 to 2 of the approved outline" in second[0]
+    assert "Part 1 is already written" in second[0]
+    assert "Mara climbed to the lamp room before dawn and opened the diary." in second[0]
+
+    draft = step(ready, "chapter_draft")["output"]
+    assert "# Chapter 1" not in draft
+    assert "Word count check" not in draft
+    assert draft == (
+        "Mara climbed to the lamp room before dawn and opened the diary.\n\n"
+        "She read the entry twice."
+    )
+    assert ready["local_checks"] == []
+    assert step(ready, "memory_update")["status"] == "done"
+
+
+def test_part_one_is_saved_as_a_checkpoint_and_reused_on_retry(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    import json
+
+    from app.database.models import WorkflowRun
+    from app.database.session import session_scope
+
+    save_limits(app_client, min_words=5, max_words=40)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    fake_model.fail_part2_remaining = 1
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    failed = wait_for(app_client, run["run_id"], lambda item: item["status"] == "failed")
+    assert failed.get("problem")
+    assert fake_model.part1_calls == 1
+    assert fake_model.part2_calls == 1
+
+    with session_scope(launch_folder) as session:
+        stored_run = session.get(WorkflowRun, run["run_id"])
+        assert stored_run is not None
+        stored = json.loads(stored_run.input_data or "{}")
+    assert "Mara climbed" in stored.get("draft_part_1", "")
+
+    retried = app_client.post(f"/api/workflows/runs/{run['run_id']}/retry")
+    assert retried.status_code == 200, retried.text
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    # Part 1 came from the checkpoint; only part 2 ran again.
+    assert fake_model.part1_calls == 1
+    assert fake_model.part2_calls == 2
+    assert "She read the entry twice." in step(ready, "chapter_draft")["output"]
+
+
+def test_a_short_chapter_draft_gets_one_extension_and_is_flagged(
     app_client: TestClient, configured: AppSettings, fake_model: FakeModel
 ) -> None:
     approve_plot(app_client)
@@ -1403,89 +1532,67 @@ def test_a_short_chapter_draft_is_retried_and_flagged(
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
     ready = waiting_at(app_client, run["run_id"], "approval")
 
-    prompts_before_approval = [
+    first = chapter_part_prompts(fake_model.prompts, 1)
+    second = chapter_part_prompts(fake_model.prompts, 2)
+    assert len(first) == 1
+    assert len(second) == 1
+    assert "at least 2,125 words" in first[0]
+    extension_prompts = [
         prompt[-1]["content"]
         for prompt in fake_model.prompts
-        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+        if "write only new prose that continues from its final sentence"
+        in prompt[-1]["content"].lower()
     ]
-    assert prompts_before_approval
-    assert "at least 5,000 words" in prompts_before_approval[0]
-    # One automatic retry after the short draft, then it is kept with a warning.
-    assert len(prompts_before_approval) == 2
+    assert len(extension_prompts) == 1
+    assert fake_model.extension_calls == 1
+    draft = step(ready, "chapter_draft")["output"]
+    assert "She counted the wet boards" in draft
     assert step(ready, "memory_update")["status"] == "skipped"
     assert ready["warning"] is not None
     assert "below the required minimum" in ready["warning"]
+    checks_here = {item["check"] for item in ready["local_checks"]}
+    assert "word_count" in checks_here
 
 
-def test_a_short_draft_is_expanded_instead_of_rewritten(
+def test_a_change_request_writes_both_parts_again(
     app_client: TestClient, configured: AppSettings, fake_model: FakeModel
 ) -> None:
-    save_limits(app_client, min_words=5000, max_words=6000)
+    save_limits(app_client, min_words=5, max_words=40)
     approve_plot(app_client)
     run = start_chapter(app_client, 1)
     waiting_at(app_client, run["run_id"], "outline_approval")
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
-    ready = waiting_at(app_client, run["run_id"], "approval")
+    waiting_at(app_client, run["run_id"], "approval")
 
-    draft_prompts = [
-        prompt[-1]["content"]
-        for prompt in fake_model.prompts
-        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
-    ]
-    assert len(draft_prompts) == 2
-    # The automatic retry writes the chapter from the start again.
-    assert "Write the chapter again from the start" in draft_prompts[1]
-    assert "Expand the previous draft below" not in draft_prompts[1]
-    short_draft = step(ready, "chapter_draft")["output"]
-    assert len(short_draft.split()) == 12
-    assert ready["warning"] is not None
-
-    # "Write this step again" on a short draft expands the stored draft.
     prompts_before = len(fake_model.prompts)
     response = app_client.post(
         f"/api/workflows/runs/{run['run_id']}/steps/chapter_draft/regenerate"
     )
     assert response.status_code == 200, response.text
-    ready = waiting_at(app_client, run["run_id"], "approval")
-    new_prompts = [
-        prompt[-1]["content"]
-        for prompt in fake_model.prompts[prompts_before:]
-        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
-    ]
-    assert new_prompts
-    assert "Expand the previous draft below" in new_prompts[0]
-    assert f"Previous draft:\n{short_draft}" in new_prompts[0]
-    assert step(ready, "chapter_draft")["output"] == (
-        "Mara climbed to the lamp room before dawn and opened the diary. "
-        "She read the entry twice."
-    )
-    assert step(ready, "memory_update")["status"] == "skipped"
-    assert ready["warning"] is not None
+    waiting_at(app_client, run["run_id"], "approval")
+    fresh = fake_model.prompts[prompts_before:]
+    assert len(chapter_part_prompts(fresh, 1)) == 1
+    assert len(chapter_part_prompts(fresh, 2)) == 1
+    assert fake_model.extension_calls == 0
 
-    # "Ask for changes" on a short draft expands it and keeps the changes.
-    stored = step(ready, "chapter_draft")["output"]
     prompts_before = len(fake_model.prompts)
     revised = app_client.post(
         f"/api/workflows/runs/{run['run_id']}/revise",
-        json={"note": "Name the keeper."},
+        json={"note": "Make the entry colder."},
     )
     assert revised.status_code == 200, revised.text
     ready = waiting_at(app_client, run["run_id"], "approval")
-    revise_prompts = [
-        prompt[-1]["content"]
-        for prompt in fake_model.prompts[prompts_before:]
-        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
-    ]
-    assert revise_prompts
-    assert "Expand the previous draft below" in revise_prompts[0]
-    assert "Name the keeper." in revise_prompts[0]
-    assert f"Previous draft:\n{stored}" in revise_prompts[0]
-    assert "unless the author's change requests say otherwise" in revise_prompts[0]
-    assert ready["revisions"] == ["Name the keeper."]
+    revise_prompts = fake_model.prompts[prompts_before:]
+    for part in (1, 2):
+        part_prompts = chapter_part_prompts(revise_prompts, part)
+        assert len(part_prompts) == 1
+        assert "Make the entry colder." in part_prompts[0]
+    assert "dawn instead" in step(ready, "chapter_draft")["output"]
+    assert ready["revisions"] == ["Make the entry colder."]
     assert ready["has_previous"] is True
 
 
-def test_a_long_chapter_draft_is_retried_and_flagged(
+def test_a_long_chapter_draft_gets_one_trim(
     app_client: TestClient, configured: AppSettings, fake_model: FakeModel
 ) -> None:
     save_limits(app_client, min_words=5, max_words=8)
@@ -1495,17 +1602,41 @@ def test_a_long_chapter_draft_is_retried_and_flagged(
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
     ready = waiting_at(app_client, run["run_id"], "approval")
 
-    draft_prompts = [
+    trim_prompts = [
         prompt[-1]["content"]
         for prompt in fake_model.prompts
-        if "write the complete draft of chapter" in prompt[-1]["content"].lower()
+        if "tighten the chapter draft above" in prompt[-1]["content"].lower()
     ]
-    assert len(draft_prompts) == 2
-    assert "between 5 and 8 words" in draft_prompts[0]
-    assert "above the maximum of 8 words" in draft_prompts[1]
+    assert len(trim_prompts) == 1
+    assert fake_model.trim_calls == 1
+    assert step(ready, "chapter_draft")["output"] == "Mara climbed into the lamp room."
     assert step(ready, "memory_update")["status"] == "done"
-    assert ready["warning"] is not None
-    assert "above the set maximum" in ready["warning"]
+    assert ready["warning"] is None
+
+
+def test_local_checks_clean_titles_meta_and_count_prose_only() -> None:
+    from app.workflows import checks
+
+    raw = (
+        "# Chapter 3: The Bridge\n\n"
+        "## Scene 1\n\n"
+        "Mara crossed the bridge at dawn.\n\n"
+        "* * *\n\n"
+        "The fog lifted.\n\n"
+        "Word count check: this draft has about 4,500 words."
+    )
+    cleaned = checks.strip_model_artifacts(raw)
+    assert cleaned == "Mara crossed the bridge at dawn.\n\nThe fog lifted."
+    assert checks.prose_word_count(cleaned) == 9
+    findings = checks.check_chapter(
+        "Mara paused. Note to the author: check this.\n\n" + cleaned,
+        minimum=20,
+        maximum=100,
+    )
+    names = {item["check"] for item in findings}
+    assert "meta_text" in names
+    assert "word_count" in names
+
 
 def test_chapter_context_has_style_world_cast_and_no_master_plot(
     app_client: TestClient,
@@ -1537,10 +1668,14 @@ def test_chapter_context_has_style_world_cast_and_no_master_plot(
     draft_prompts = [
         prompt[-1]["content"]
         for prompt in fake_model.prompts
-        if "write the complete draft of chapter" in prompt[-1]["content"]
+        if "draft of chapter" in prompt[-1]["content"].lower()
+        and (
+            "write part 1 of 2" in prompt[-1]["content"].lower()
+            or "write part 2 of 2" in prompt[-1]["content"].lower()
+        )
     ]
-    assert draft_prompts
-    draft_text = draft_prompts[-1]
+    assert len(draft_prompts) == 2
+    draft_text = "\n".join(draft_prompts)
     assert "Third person limited" in draft_text
     assert "Approved outline for this chapter from the plot plan" not in draft_text
     assert "Master plot:" not in draft_text
