@@ -83,6 +83,8 @@ class FakeModel:
         self.part2_calls = 0
         self.extension_calls = 0
         self.trim_calls = 0
+        self.repair_calls = 0
+        self.draft_prefix = ""
 
     async def stream(
         self,
@@ -256,7 +258,8 @@ class FakeModel:
             else:
                 answer = (
                     "# Chapter 1: The lamp room\n\n"
-                    "Mara climbed to the lamp room before dawn and opened the diary."
+                    + self.draft_prefix
+                    + "Mara climbed to the lamp room before dawn and opened the diary."
                 )
         elif "write part 2 of 2 of the draft of chapter" in text.lower():
             self.part2_calls += 1
@@ -281,6 +284,9 @@ class FakeModel:
         elif "tighten the chapter draft above" in text.lower():
             self.trim_calls += 1
             answer = "Mara climbed into the lamp room."
+        elif "repair the chapter draft above" in text.lower():
+            self.repair_calls += 1
+            answer = "Mara climbed to the lamp room before dawn and opened the diary."
         elif "write the complete draft of chapter" in text:
             if "Make the entry colder" in text:
                 answer = "Wind pressed at the glass. Mara climbed at dawn instead."
@@ -323,7 +329,7 @@ class FakeModel:
                 "Fact: Mara found a diary that says a murder will come.\n\n"
                 "## Event: The diary is found\nDate: Year 1, spring\n"
                 "Duration: One night\nLocation: Lamp room\n"
-                "Characters: Mara Ellison\n"
+                "Characters: Mara Ellison; Tomas Reed (ferryman, asleep)\n"
                 "Description: Mara finds the diary in the lamp room.\n\n"
                 "## Thread: Who wrote the diary\nStatus: open\n"
                 "Detail: The author is unknown.\n\n"
@@ -914,9 +920,13 @@ def test_chapter_run_outlines_approves_and_drafts(
 
     approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "completed"
-    assert approved.json()["chapter_id"]
-    assert approved.json()["chapter_number"] == 1
+    assert approved.json()["status"] == "running"
+    done = wait_for(
+        app_client, run["run_id"], lambda item: item["status"] == "completed"
+    )
+    assert step(done, "memory_update")["status"] == "done"
+    assert done["chapter_id"]
+    assert done["chapter_number"] == 1
 
     chapters = app_client.get("/api/workflows/chapter").json()["chapters"]
     assert len(chapters) == 1
@@ -981,6 +991,9 @@ def test_chapter_draft_can_be_revised_and_stores_a_new_version(
 
     approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert approved.status_code == 200, approved.text
+    wait_for(
+        app_client, run["run_id"], lambda item: item["status"] == "completed"
+    )
     chapter = app_client.get("/api/workflows/chapter").json()["chapters"][0]
     assert chapter["current_draft_version"] == 1
     assert "dawn instead" in chapter["approved_content"]
@@ -995,6 +1008,9 @@ def test_chapter_two_receives_chapter_one_in_its_context(
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
     waiting_at(app_client, run["run_id"], "approval")
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    wait_for(
+        app_client, run["run_id"], lambda item: item["status"] == "completed"
+    )
 
     second = start_chapter(app_client, 9)
     ready = waiting_at(app_client, second["run_id"], "outline_approval")
@@ -1045,6 +1061,7 @@ def approve_chapter_one(client: TestClient) -> None:
     waiting_at(client, run["run_id"], "approval")
     response = client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert response.status_code == 200, response.text
+    wait_for(client, run["run_id"], lambda item: item["status"] == "completed")
 
 
 def test_editorial_needs_an_approved_chapter(
@@ -1080,6 +1097,7 @@ def test_editorial_run_audits_repairs_and_approves(
     assert step(ready, "repair")["status"] == "done"
     assert step(ready, "recheck")["status"] == "done"
     assert step(ready, "proofreading")["status"] == "done"
+    assert step(ready, "memory_update")["status"] == "pending"
     # The first recheck said Ready, so the second repair cycle is skipped.
     assert step(ready, "repair2")["status"] == "skipped"
     assert step(ready, "repair2")["output"] is None
@@ -1091,8 +1109,10 @@ def test_editorial_run_audits_repairs_and_approves(
 
     approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
     assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "completed"
-    assert approved.json()["chapter_number"] == 1
+    assert approved.json()["status"] == "running"
+    done = wait_for(app_client, run_id, lambda item: item["status"] == "completed")
+    assert done["chapter_number"] == 1
+    assert step(done, "memory_update")["status"] == "done"
 
     overview = app_client.get("/api/workflows/editorial").json()
     audits = overview["audits"]
@@ -1137,6 +1157,7 @@ def test_editorial_can_be_revised_at_approval(
 
     approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
     assert approved.status_code == 200, approved.text
+    wait_for(app_client, run_id, lambda item: item["status"] == "completed")
     chapter = app_client.get("/api/workflows/editorial").json()["chapters"][0]
     assert "dawn instead" in chapter["approved_content"]
 
@@ -1170,6 +1191,7 @@ def test_editorial_runs_second_repair_when_recheck_needs_work(
 
     approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
     assert approved.status_code == 200, approved.text
+    wait_for(app_client, run_id, lambda item: item["status"] == "completed")
     chapter = app_client.get("/api/workflows/editorial").json()["chapters"][0]
     assert "Second repair text, proofread." in chapter["approved_content"]
     outline = (
@@ -1189,7 +1211,12 @@ def test_memory_is_stored_only_after_chapter_approval(
     waiting_at(app_client, run["run_id"], "outline_approval")
     app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
     ready = waiting_at(app_client, run["run_id"], "approval")
-    assert step(ready, "memory_update")["status"] == "done"
+    assert step(ready, "memory_update")["status"] == "pending"
+    # The memory update has not been sent to the model before approval.
+    assert not any(
+        "update the story memory for chapter" in prompt[-1]["content"].lower()
+        for prompt in fake_model.prompts
+    )
     before = app_client.get("/api/workflows/memory").json()
     assert before["summaries"] == []
     assert before["facts"] == []
@@ -1198,6 +1225,15 @@ def test_memory_is_stored_only_after_chapter_approval(
 
     approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
     assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "running"
+    done = wait_for(
+        app_client, run["run_id"], lambda item: item["status"] == "completed"
+    )
+    assert step(done, "memory_update")["status"] == "done"
+    assert any(
+        "update the story memory for chapter" in prompt[-1]["content"].lower()
+        for prompt in fake_model.prompts
+    )
     overview = app_client.get("/api/workflows/memory").json()
     assert overview["summaries"][0]["summary"].startswith("Mara finds the diary")
     assert any(
@@ -1211,6 +1247,9 @@ def test_memory_is_stored_only_after_chapter_approval(
     # CharacterKnowledge rows do not show up again as "known by" facts.
     assert not any(row["predicate"] == "known by" for row in overview["facts"])
     assert overview["events"][0]["title"] == "The diary is found"
+    assert overview["events"][0]["characters"] == [
+        "Mara Ellison", "Tomas Reed (ferryman, asleep)"
+    ]
     assert overview["threads"][0]["title"] == "Who wrote the diary"
     assert overview["threads"][0]["status"] == "open"
     clue = {row["description"]: row for row in overview["clues"]}[
@@ -1218,6 +1257,7 @@ def test_memory_is_stored_only_after_chapter_approval(
     ]
     assert clue["introduced_chapter"] == 1
     assert clue["resolution_status"] == "active"
+    assert clue["resolved_chapter"] is None
     assert overview["updates"][0]["chapter_number"] == 1
     assert overview["updates"][0]["counts"]["facts"] == 1
     assert overview["updates"][0]["counts"]["events"] == 1
@@ -1257,6 +1297,10 @@ def test_revise_and_cancel_write_no_memory(
     )
     waiting_at(app_client, run["run_id"], "approval")
     assert app_client.get("/api/workflows/memory").json()["facts"] == []
+    assert not any(
+        "update the story memory for chapter" in prompt[-1]["content"].lower()
+        for prompt in fake_model.prompts
+    )
     cancelled = app_client.post(f"/api/workflows/runs/{run['run_id']}/cancel", json={})
     assert cancelled.status_code == 200, cancelled.text
     overview = app_client.get("/api/workflows/memory").json()
@@ -1392,17 +1436,16 @@ def test_a_single_step_can_be_written_again_without_rerunning_the_stage(
     assert response.status_code == 200, response.text
     ready = waiting_at(app_client, run["run_id"], "approval")
     assert "Mara climbed" in step(ready, "chapter_draft")["output"]
-    # Only the two draft parts and the memory update ran, not the outline or context.
-    assert len(fake_model.prompts) - prompts_before == 3
+    # Only the two draft parts ran. The memory update waits for approval.
+    assert len(fake_model.prompts) - prompts_before == 2
+    assert step(ready, "memory_update")["status"] == "pending"
 
     prompts_before = len(fake_model.prompts)
-    response = app_client.post(
+    refused = app_client.post(
         f"/api/workflows/runs/{run['run_id']}/steps/memory_update/regenerate"
     )
-    assert response.status_code == 200, response.text
-    ready = waiting_at(app_client, run["run_id"], "approval")
-    assert step(ready, "memory_update")["status"] == "done"
-    assert len(fake_model.prompts) - prompts_before == 1
+    assert refused.status_code == 409
+    assert len(fake_model.prompts) - prompts_before == 0
 
 
 def test_previous_version_can_be_restored_after_a_change_request(
@@ -1483,7 +1526,7 @@ def test_a_chapter_is_written_in_two_parts_and_cleaned_locally(
         "She read the entry twice."
     )
     assert ready["local_checks"] == []
-    assert step(ready, "memory_update")["status"] == "done"
+    assert step(ready, "memory_update")["status"] == "pending"
 
 
 def test_part_one_is_saved_as_a_checkpoint_and_reused_on_retry(
@@ -1549,11 +1592,22 @@ def test_a_short_chapter_draft_gets_one_extension_and_is_flagged(
     assert "You must write at least" in extension_prompts[0]
     draft = step(ready, "chapter_draft")["output"]
     assert "She counted the wet boards" in draft
-    assert step(ready, "memory_update")["status"] == "skipped"
+    assert step(ready, "memory_update")["status"] == "pending"
     assert ready["warning"] is not None
     assert "below the required minimum" in ready["warning"]
+    assert "will not update story memory" in ready["warning"]
     checks_here = {item["check"] for item in ready["local_checks"]}
     assert "word_count" in checks_here
+
+    approved = app_client.post(f"/api/workflows/runs/{run['run_id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    done = wait_for(
+        app_client, run["run_id"], lambda item: item["status"] == "completed"
+    )
+    assert step(done, "memory_update")["status"] == "skipped"
+    memory_after = app_client.get("/api/workflows/memory").json()
+    assert memory_after["summaries"] == []
+    assert memory_after["updates"] == []
 
 
 def test_part_length_checks_extend_short_parts_inside_the_range(
@@ -1581,7 +1635,7 @@ def test_part_length_checks_extend_short_parts_inside_the_range(
     assert "She counted the wet boards" in draft
     assert ready["warning"] is None
     assert all(item["check"] != "word_count" for item in ready["local_checks"])
-    assert step(ready, "memory_update")["status"] == "done"
+    assert step(ready, "memory_update")["status"] == "pending"
 
 
 def test_length_plan_follows_any_author_range() -> None:
@@ -1696,7 +1750,7 @@ def test_a_long_chapter_draft_gets_one_trim(
     assert len(trim_prompts) == 1
     assert fake_model.trim_calls == 1
     assert step(ready, "chapter_draft")["output"] == "Mara climbed into the lamp room."
-    assert step(ready, "memory_update")["status"] == "done"
+    assert step(ready, "memory_update")["status"] == "pending"
     assert ready["warning"] is None
 
 
@@ -1807,3 +1861,177 @@ def test_memory_keeps_newest_facts_and_hides_knowledge_rows(
     assert "Thing 1 is value 1" not in context
     assert "known by" not in context
     assert "A hidden knowledge row" not in context
+
+
+def test_quality_helpers_clean_titles_names_and_repeated_openings() -> None:
+    from app.workflows import checks, engine
+
+    assert checks.clean_title("<Into the Salt Flats>") == "Into the Salt Flats"
+    assert checks.clean_title('  **"The Altered Rag Paper"**  ') == "The Altered Rag Paper"
+    assert engine._outline_title(
+        "Title: <Into the Salt Flats>\n## Scene 1\nLocation: <Flats>"
+    ) == "Into the Salt Flats"
+    cleaned_outline = checks.clean_outline_fields(
+        "Title: <Into the Salt Flats>\n"
+        "## Scene 1\nLocation: <Breakwater>\nTime: <3:00 a.m., Day Two>\n"
+    )
+    assert "Title: Into the Salt Flats" in cleaned_outline
+    assert "Location: Breakwater" in cleaned_outline
+    assert "Time: 3:00 a.m., Day Two" in cleaned_outline
+    assert checks.split_names(
+        "Ilyan Marr, Jabez (turnkey, sleeping)"
+    ) == ["Ilyan Marr", "Jabez (turnkey, sleeping)"]
+    assert checks.split_names(
+        "Mara Ellison; Tomas Reed (ferryman, asleep)"
+    ) == ["Mara Ellison", "Tomas Reed (ferryman, asleep)"]
+
+    previous_paragraph = (
+        "The wind ran across the salt flats and counted each marker stone "
+        "in the dark before dawn broke over the eastern ridge."
+    )
+    new_paragraph = (
+        "Mara knelt beside the iron box and lifted the lid with both hands."
+    )
+    previous = previous_paragraph + "\n\n" + (
+        "She closed the door behind her and listened to the tide turn "
+        "against the black rocks below the lighthouse wall."
+    )
+    draft = previous_paragraph + "\n\n" + new_paragraph
+    assert checks.strip_previous_chapter_repeats(draft, previous) == new_paragraph
+    findings = checks.check_chapter(
+        new_paragraph + "\n\n" + previous_paragraph,
+        minimum=1,
+        maximum=100,
+        previous_text=previous,
+    )
+    assert any(item["check"] == "previous_chapter_copy" for item in findings)
+
+
+def test_quality_prompts_require_continuity_and_accuracy() -> None:
+    from app.workflows import prompts
+
+    outline_prompt = prompts.chapter_outline_messages({
+        "chapter_number": 5,
+        "chapter_context": "Story context.",
+        "chapter_min_words": 4000,
+        "chapter_max_words": 6000,
+    })[1]["content"]
+    assert "Never write angle brackets" in outline_prompt
+    assert "remaining-day count" in outline_prompt
+    assert "invent a second copy" in outline_prompt
+
+    draft_prompt = prompts.chapter_draft_part1_messages({
+        "chapter_number": 5,
+        "chapter_context": "Story context.",
+        "approved_outline": "## Scene 1",
+        "part_scenes": "scenes 1 to 1 of the approved outline",
+        "part_target_words": 2000,
+        "part_min_words": 1000,
+    })[1]["content"]
+    assert "Do not copy, repeat or paraphrase" in draft_prompt
+    assert "never invent a duplicate" in draft_prompt
+    assert "remaining-day count" in draft_prompt
+    assert "do not reopen with its last paragraphs" in draft_prompt
+
+    memory_prompt = prompts.memory_update_messages({
+        "chapter_number": 5,
+        "chapter_context": "Story context.",
+        "final_text": "Approved chapter text.",
+    })[1]["content"]
+    assert "different number of days left" in memory_prompt
+    assert "Do not merge two objects into one fact" in memory_prompt
+    assert "full names separated by semicolons" in memory_prompt
+    assert "Action: resolved only when" in memory_prompt
+
+    repair_prompt = prompts.chapter_draft_repair_messages({
+        "chapter_number": 5,
+        "chapter_context": "Story context.",
+        "approved_outline": "## Scene 1",
+        "previous_draft": "Draft text.",
+        "local_findings": [{
+            "severity": "high",
+            "check": "previous_chapter_copy",
+            "message": "Copied paragraph.",
+        }],
+    })[1]["content"]
+    assert "Remove copied or repeated text from earlier chapters" in repair_prompt
+    assert "Copied paragraph." in repair_prompt
+
+
+def test_memory_countdown_is_aligned_to_approved_text() -> None:
+    from app.workflows import engine
+
+    parsed = {
+        "summary": "Only six days left before the execution.",
+        "facts": [{"object": "six days remaining"}],
+        "events": [{"description": "At dawn, six days left."}],
+        "threads": [{"detail": "He has six days left."}],
+    }
+    engine._align_memory_countdown(
+        parsed,
+        "He had five days remaining. The clerk repeated that five days left.",
+    )
+    assert parsed["summary"] == "Only five days left before the execution."
+    assert parsed["facts"][0]["object"] == "five days remaining"
+    assert parsed["events"][0]["description"] == "At dawn, five days left."
+    assert parsed["threads"][0]["detail"] == "He has five days left."
+
+
+def test_memory_overview_hides_future_clues_and_planned_resolutions(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+    launch_folder: Path,
+) -> None:
+    from sqlalchemy import select
+
+    from app.database.models import Clue
+    from app.database.session import project_id_from_root, session_scope
+
+    approve_chapter_one(app_client)
+    project_id = project_id_from_root(launch_folder)
+    with session_scope(launch_folder) as session:
+        existing = session.scalars(
+            select(Clue).where(Clue.project_id == project_id)
+        ).first()
+        assert existing is not None
+        existing.resolution_status = "resolved"
+        existing.resolved_chapter = 9
+        session.add(Clue(
+            project_id=project_id,
+            description="A chapter nine clue.",
+            introduced_chapter=9,
+            resolved_chapter=9,
+            resolution_status="resolved",
+            is_approved=True,
+        ))
+    overview = app_client.get("/api/workflows/memory").json()
+    clue = {
+        row["description"]: row for row in overview["clues"]
+    }["The floor is wet before any fog."]
+    assert clue["resolution_status"] == "active"
+    assert clue["resolved_chapter"] is None
+    assert not any(
+        row["description"] == "A chapter nine clue." for row in overview["clues"]
+    )
+
+
+def test_repeated_draft_triggers_quality_repair(
+    app_client: TestClient,
+    configured: AppSettings,
+    fake_model: FakeModel,
+) -> None:
+    save_limits(app_client, min_words=5, max_words=40)
+    approve_plot(app_client)
+    run = start_chapter(app_client, 1)
+    waiting_at(app_client, run["run_id"], "outline_approval")
+    fake_model.draft_prefix = "The wet floor waited. " * 4
+    app_client.post(f"/api/workflows/runs/{run['run_id']}/approve-outline")
+    ready = waiting_at(app_client, run["run_id"], "approval")
+    assert fake_model.repair_calls == 1
+    draft = step(ready, "chapter_draft")["output"]
+    assert "wet floor waited" not in draft
+    assert "Mara climbed to the lamp room" in draft
+    assert all(
+        item["check"] != "repeated_phrase" for item in ready["local_checks"]
+    )

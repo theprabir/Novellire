@@ -113,6 +113,181 @@ def outline_scene_count(outline: str) -> int:
     )
 
 
+_TITLE_WRAPPERS = (
+    ("<", ">"), ('"', '"'), ("'", "'"), ("*", "*"), ("_", "_"),
+    ("`", "`"), ("[", "]"), ("\u201c", "\u201d"),
+)
+_OUTLINE_FIELD = re.compile(
+    r"^(?P<prefix>\s*(?:#{1,6}\s*)?(?:\*\*)?[A-Za-z][A-Za-z0-9 /_-]{0,30}\s*:\s*)"
+    r"<(?P<value>[^<>\n]*)>\s*$"
+)
+
+
+def clean_title(value: str) -> str:
+    """Remove model wrappers and placeholders from a chapter title."""
+
+    text = " ".join(str(value or "").strip().split())
+    text = re.sub(r"(?i)^title\s*:\s*", "", text).strip()
+    changed = True
+    while changed and text:
+        changed = False
+        for left, right in _TITLE_WRAPPERS:
+            if len(text) >= 2 and text.startswith(left) and text.endswith(right):
+                text = text[len(left):-len(right)].strip()
+                changed = True
+                break
+        if text and text[0] in "<\"'*_`[":
+            text = text[1:].strip()
+            changed = True
+        if text and text[-1] in ">\"'*_`]":
+            text = text[:-1].strip()
+            changed = True
+    return text.strip(" .:-")[:200]
+
+
+def clean_outline_fields(text: str) -> str:
+    """Remove angle-bracket placeholders around 'Field: <value>' lines."""
+
+    if not text:
+        return ""
+    lines: list[str] = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        match = _OUTLINE_FIELD.match(line)
+        if match:
+            value = match.group("value").strip()
+            lines.append(match.group("prefix") + value if value else line)
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def split_names(value: str) -> list[str]:
+    """Split a name list on top-level commas or semicolons only.
+
+    Commas inside parentheses stay part of one name, so a role such as
+    ``Jabez (turnkey, sleeping)`` is not split into two characters.
+    """
+
+    raw = str(value or "").strip()
+    if not raw or raw.lower() in ("none", "n/a"):
+        return []
+    parts: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    for char in raw:
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth = max(0, depth - 1)
+        if char in ",;" and depth == 0:
+            piece = "".join(buffer).strip()
+            if piece:
+                parts.append(piece)
+            buffer = []
+        else:
+            buffer.append(char)
+    piece = "".join(buffer).strip()
+    if piece:
+        parts.append(piece)
+    return parts
+
+
+def _normalize_space(text: str) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _split_sentences(text: str) -> list[str]:
+    cleaned = strip_model_artifacts(text or "")
+    return [
+        part.strip()
+        for part in re.split(r"(?<=[.!?])\s+", cleaned)
+        if part.strip()
+    ]
+
+
+def _sentence_key(sentence: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", sentence.lower()).strip()
+
+
+def strip_previous_chapter_repeats(text: str, previous_text: str = "") -> str:
+    """Drop exact repeated paragraphs at the start copied from an old chapter."""
+
+    cleaned = strip_model_artifacts(text)
+    previous = strip_model_artifacts(previous_text or "")
+    if not cleaned or not previous:
+        return cleaned
+    previous_paragraphs = {
+        _normalize_space(part)
+        for part in re.split(r"\n\s*\n", previous)
+        if len(_normalize_space(part)) >= 60
+    }
+    previous_all = _normalize_space(previous)
+    paragraphs = [
+        part.strip() for part in re.split(r"\n\s*\n", cleaned) if part.strip()
+    ]
+    while paragraphs:
+        key = _normalize_space(paragraphs[0])
+        if (
+            len(key) >= 60
+            and (key in previous_paragraphs or key in previous_all)
+        ):
+            paragraphs.pop(0)
+        else:
+            break
+    return "\n\n".join(paragraphs).strip()
+
+
+def _previous_copy_finding(text: str, previous_text: str) -> str:
+    previous = strip_model_artifacts(previous_text or "")
+    if not previous or not text:
+        return ""
+    previous_sentences = {
+        _sentence_key(sentence)
+        for sentence in _split_sentences(previous)
+        if len(_sentence_key(sentence).split()) >= 8
+    }
+    copied = [
+        sentence for sentence in _split_sentences(text)
+        if _sentence_key(sentence) in previous_sentences
+    ]
+    if copied:
+        words = sum(len(sentence.split()) for sentence in copied)
+        return (
+            f"{len(copied)} sentence(s) ({words:,} words) repeat text from "
+            "an earlier approved chapter."
+        )
+    previous_all = _normalize_space(previous)
+    copied_paragraphs = [
+        part for part in re.split(r"\n\s*\n", text)
+        if len(_normalize_space(part)) >= 100
+        and _normalize_space(part) in previous_all
+    ]
+    if copied_paragraphs:
+        words = sum(len(part.split()) for part in copied_paragraphs)
+        return (
+            f"{len(copied_paragraphs)} paragraph(s) ({words:,} words) repeat "
+            "text from an earlier approved chapter."
+        )
+    previous_tokens = re.findall(r"[a-z0-9']+", previous.lower())
+    current_tokens = re.findall(r"[a-z0-9']+", text.lower())
+    if len(previous_tokens) >= 10 and len(current_tokens) >= 10:
+        previous_shingles = {
+            tuple(previous_tokens[index:index + 10])
+            for index in range(len(previous_tokens) - 9)
+        }
+        current_shingles = {
+            tuple(current_tokens[index:index + 10])
+            for index in range(len(current_tokens) - 9)
+        }
+        shared = current_shingles & previous_shingles
+        if len(shared) >= 2:
+            return (
+                f"{len(shared)} long phrase(s) repeat wording from an "
+                "earlier approved chapter."
+            )
+    return ""
+
+
 PROMPT_CUSHION = 1.15
 DEFAULT_GOAL_SHARE = 0.35
 
@@ -189,6 +364,7 @@ def check_chapter(
     minimum: int | None = None,
     maximum: int | None = None,
     outline: str = "",
+    previous_text: str = "",
 ) -> list[dict[str, str]]:
     """Report simple problems in a chapter draft without using a model."""
 
@@ -246,6 +422,11 @@ def check_chapter(
             phrase, _count = max(worst, key=lambda item: item[1])
             add("medium", "repeated_phrase", 'Repeated phrase: "' + " ".join(phrase) + '".')
 
+    if previous_text:
+        previous_problem = _previous_copy_finding(cleaned, previous_text)
+        if previous_problem:
+            add("high", "previous_chapter_copy", previous_problem)
+
     povs = [match.strip() for match in _POV_LINE.findall(outline or "")]
     if povs and words >= 200:
         joined = " | ".join(povs).lower()
@@ -272,8 +453,12 @@ def check_chapter(
 __all__ = [
     "chapter_length_plan",
     "check_chapter",
+    "clean_outline_fields",
+    "clean_title",
     "outline_scene_count",
     "prose_word_count",
+    "split_names",
     "strip_model_artifacts",
+    "strip_previous_chapter_repeats",
     "tail_words",
 ]

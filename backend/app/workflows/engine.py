@@ -14,11 +14,11 @@ The chapter workflow builds one chapter from the approved plot plan: built-in
 context, a detailed outline for approval, then the draft. Approval saves a
 versioned draft, the approved chapter text, and files under Chapters/.
 
-Both approval paths then run one more model step, the memory update, which
-reads the approved text and lists what the chapter established: a summary,
-story facts, who knows what, events, open questions and clue changes. Only the
-approval stores that list as narrative memory, in the same transaction as the
-chapter itself, and the next chapter context reads the stored memory.
+Explicit approval saves the chapter first. Only then does the memory update
+run: one model step that reads the approved text and lists what the chapter
+established, such as a summary, story facts, who knows what, events, open
+questions and clue changes. The workflow stores that list as narrative memory
+after approval, and the next chapter context reads the stored memory.
 
 The publishing workflow reviews the finished novel as a whole: a built-in
 context step gathers every approved chapter, the plan, the open threads and
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -117,8 +118,8 @@ CHAPTER_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("chapter_outline", "Detailed outline", "chapter_planning"),
     ("outline_approval", "Your outline approval", None),
     ("chapter_draft", "Chapter draft", "writing"),
-    ("memory_update", "Story memory update", "memory"),
     ("approval", "Your approval", None),
+    ("memory_update", "Story memory update", "memory"),
 )
 
 #: (step key, title, model role; no role means a human step)
@@ -134,8 +135,8 @@ EDITORIAL_STEP_DEFINITIONS: tuple[tuple[str, str, str | None], ...] = (
     ("repair2", "Second repair", "writing"),
     ("recheck2", "Second recheck", "continuity"),
     ("proofreading", "Proofreading", "proofreading"),
-    ("memory_update", "Story memory update", "memory"),
     ("approval", "Your approval", None),
+    ("memory_update", "Story memory update", "memory"),
 )
 
 #: (step key, title, model role; no role means a human step)
@@ -512,8 +513,8 @@ def _run_warning(
     if isinstance(minimum, int) and minimum > 0 and words < minimum:
         return (
             f"This draft is {words:,} words, below the required minimum of {minimum:,} "
-            "words for this chapter. The story memory was not updated. Ask for changes, or "
-            "write the chapter draft again, before you approve."
+            "words for this chapter. Approval will not update story memory. Ask for "
+            "changes, or write the chapter draft again, before you approve."
         )
     if isinstance(maximum, int) and maximum > 0 and words > maximum:
         return (
@@ -720,6 +721,9 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
             data["concept"] = concept.summary
     if run.workflow_type in (CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE):
         data["chapter_context"] = _text(steps, "context")
+        data["previous_chapter_text"] = _previous_approved_chapter_text(
+            root, int(data.get("chapter_number") or 1)
+        )
         if run.workflow_type == CHAPTER_WORKFLOW_TYPE and data.get("approved_outline"):
             # After outline approval the detailed outline is the plan. Build the
             # draft context without the competing plot-plan outline, and rebuild
@@ -745,6 +749,11 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
         data["final_text"] = (
             _text(steps, "proofreading") or _text(steps, "repair2")
             or _text(steps, "repair")
+        )
+        check_text = data["final_text"] or data["chapter_text"]
+        data["local_findings"] = checks.check_chapter(
+            str(check_text),
+            previous_text=str(data.get("previous_chapter_text") or ""),
         )
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         data["final_text"] = _text(steps, "chapter_draft")
@@ -1193,6 +1202,18 @@ async def _run_chapter_draft(
             floor=floor2, extra_findings=extra_findings,
         )
         extra_used += 1
+    previous_text = str(prompt_data.get("previous_chapter_text") or "")
+    duplicate_words_removed = 0
+    if previous_text:
+        before_parts = checks.prose_word_count(part1) + checks.prose_word_count(part2)
+        cleaned_part1 = checks.strip_previous_chapter_repeats(part1, previous_text)
+        cleaned_part2 = checks.strip_previous_chapter_repeats(part2, previous_text)
+        if checks.prose_word_count(cleaned_part1) > 0:
+            part1 = cleaned_part1
+        if checks.prose_word_count(cleaned_part2) > 0:
+            part2 = cleaned_part2
+        after_parts = checks.prose_word_count(part1) + checks.prose_word_count(part2)
+        duplicate_words_removed = max(0, before_parts - after_parts)
     draft = checks.strip_model_artifacts(
         "\n\n".join(part for part in (part1, part2) if part).strip()
     )
@@ -1257,14 +1278,99 @@ async def _run_chapter_draft(
             ):
                 draft, words = trimmed, trimmed_words
 
+    if previous_text:
+        before_cleanup = words
+        cleaned_draft = checks.strip_previous_chapter_repeats(draft, previous_text)
+        if cleaned_draft and cleaned_draft.lower() != draft.lower():
+            draft = cleaned_draft
+            words = checks.prose_word_count(draft)
+            duplicate_words_removed += max(0, before_cleanup - words)
+
     findings = checks.check_chapter(
-        draft, minimum=minimum, maximum=maximum, outline=outline
+        draft, minimum=minimum, maximum=maximum, outline=outline,
+        previous_text=previous_text,
     )
+    serious_checks = {
+        "meta_text", "heading", "previous_chapter_copy",
+        "repeated_paragraph", "repeated_phrase", "point_of_view",
+    }
+
+    def serious_count(items: list[dict[str, str]]) -> int:
+        return sum(
+            1 for item in items
+            if item.get("severity") in ("high", "medium")
+            and item.get("check") in serious_checks
+        )
+
+    quality_repair_calls = 0
+    if serious_count(findings):
+        quality_repair_calls += 1
+        try:
+            repair_raw = await _ask_step(
+                data_dir,
+                "chapter_draft_repair",
+                {
+                    **prompt_data,
+                    "previous_draft": draft,
+                    "local_findings": findings,
+                },
+                role,
+            )
+            repaired = checks.strip_model_artifacts(repair_raw)
+        except Exception as exc:
+            repaired = ""
+            extra_findings.append({
+                "severity": "high",
+                "check": "quality_repair",
+                "message": (
+                    "The automatic quality repair call failed: "
+                    + _failure_message(exc)
+                ),
+            })
+        if repaired and repaired.lower() != draft.lower():
+            repaired_words = checks.prose_word_count(repaired)
+            floor = minimum if isinstance(minimum, int) and minimum > 0 else None
+            ceiling = maximum if isinstance(maximum, int) and maximum > 0 else None
+            repaired_in_range = (
+                (floor is None or repaired_words >= floor)
+                and (ceiling is None or repaired_words <= ceiling)
+            )
+            acceptable = False
+            if repaired_words > 0:
+                if floor is not None and words < floor:
+                    # Do not let a repair call shorten a short draft.
+                    acceptable = repaired_words >= words
+                elif ceiling is not None and words > ceiling:
+                    acceptable = (
+                        repaired_words >= (floor or 0) and repaired_words <= words
+                    )
+                else:
+                    acceptable = repaired_in_range
+            if acceptable:
+                repaired_findings = checks.check_chapter(
+                    repaired, minimum=minimum, maximum=maximum, outline=outline,
+                    previous_text=previous_text,
+                )
+                if serious_count(repaired_findings) < serious_count(findings):
+                    draft, words, findings = repaired, repaired_words, repaired_findings
+
     stored = _load_json((_get_run(root, run.run_id) or run).input_data)
     stored.pop("draft_part_1", None)
     stored.pop("draft_part_1_words", None)
     stored["draft_words"] = words
     stored["length_extra_calls"] = extra_used
+    stored["duplicate_words_removed"] = duplicate_words_removed
+    stored["quality_repair_calls"] = quality_repair_calls
+    stored["length_plan"] = {
+        "minimum": minimum,
+        "maximum": maximum,
+        "goal": plan.get("goal"),
+        "parts": parts_plan,
+    }
+    stored["part_words"] = {
+        "part_1": checks.prose_word_count(part1),
+        "part_2": checks.prose_word_count(part2),
+    }
     stored["local_checks"] = [*findings, *extra_findings]
     _set_run(root, run.run_id, input_data=_json(stored))
     return draft
@@ -1296,6 +1402,22 @@ async def _run_model_step(
             text = await _ask_step(
                 data_dir, step.step_key, prompt_data, roles[step.step_key]
             )
+            if step.step_key in {
+                "chapter_outline", "master_plot", "mystery", "plot_timeline",
+                "arcs", "chapters",
+            }:
+                text = checks.clean_outline_fields(text)
+            if (
+                run.workflow_type == EDITORIAL_WORKFLOW_TYPE
+                and step.step_key in {"repair", "repair2", "proofreading"}
+            ):
+                previous_text = str(prompt_data.get("previous_chapter_text") or "")
+                if previous_text:
+                    cleaned = checks.strip_previous_chapter_repeats(
+                        text, previous_text
+                    )
+                    if checks.prose_word_count(cleaned) > 0:
+                        text = cleaned
     except Exception as exc:
         if isinstance(exc, NovellireError):
             message = exc.message
@@ -1394,6 +1516,22 @@ async def _drive(root: Path, data_dir: Path, run_id: str) -> None:
 
             if not await _run_model_step(root, data_dir, run, step):
                 return
+            if (
+                run.workflow_type in (CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE)
+                and step.step_key == "memory_update"
+            ):
+                if _store_approved_memory(root, run_id) is None:
+                    message = (
+                        "Novellire could not store the story memory because this "
+                        "chapter is not approved."
+                    )
+                    _set_step(
+                        root, step.step_id, status="failed", error=message,
+                        finished_at=_now(),
+                    )
+                    _set_run(root, run_id, status=STATUS_FAILED, error=message)
+                    return
+                continue
             if run.workflow_type == EDITORIAL_WORKFLOW_TYPE and step.step_key == "recheck":
                 _skip_editorial_second_repair(root, run_id)
 
@@ -1955,7 +2093,7 @@ def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
             session.add(ChapterOutline(
                 project_id=run.project_id,
                 chapter_number=int(chapter["chapter_number"]),
-                title=(chapter.get("title") or "")[:200] or None,
+                title=checks.clean_title(str(chapter.get("title") or "")) or None,
                 narrative_purpose=chapter.get("purpose") or None,
                 opening_situation=chapter.get("opening") or None,
                 main_conflict=chapter.get("conflict") or None,
@@ -2365,6 +2503,16 @@ def _chapter_context(
     return "\n\n".join(part for part in parts if part)
 
 
+def _clue_effective_status(row: Clue, approved_upto: int) -> str:
+    """A planned future resolution is not a written payoff."""
+
+    status = row.resolution_status or "active"
+    if status == "resolved":
+        if row.resolved_chapter is None or row.resolved_chapter > approved_upto:
+            return "active"
+    return status
+
+
 def _memory_lines(session: Session, project_id: str, before: int) -> str:
     """Approved-chapter memory that belongs in a later chapter context."""
 
@@ -2448,16 +2596,18 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
             f"- {row.title}" + (f": {row.detail}" if row.detail else "")
             for row in threads
         ]
-    clues = session.scalars(
-        select(Clue)
-        .where(Clue.project_id == project_id)
-        .where(Clue.resolution_status == "active")
-        .where(
-            (Clue.introduced_chapter == None)  # noqa: E711
-            | (Clue.introduced_chapter < before)
-        )
-        .order_by(Clue.introduced_chapter, Clue.created_at)
-    ).all()
+    clues = [
+        row for row in session.scalars(
+            select(Clue)
+            .where(Clue.project_id == project_id)
+            .where(
+                (Clue.introduced_chapter == None)  # noqa: E711
+                | (Clue.introduced_chapter < before)
+            )
+            .order_by(Clue.introduced_chapter, Clue.created_at)
+        ).all()
+        if _clue_effective_status(row, before - 1) == "active"
+    ]
     if clues:
         lines.append("Clues that are still active:")
         lines += [f"- {row.description}" for row in clues]
@@ -2655,11 +2805,7 @@ def _record_memory(
         title = str(item.get("name") or "").strip()
         if not title:
             continue
-        people = [
-            part.strip()
-            for part in str(item.get("characters") or "").replace(";", ",").split(",")
-            if part.strip()
-        ]
+        people = checks.split_names(str(item.get("characters") or ""))
         values = {
             "story_date": (str(item.get("date") or "").strip()[:100] or None),
             "duration": (str(item.get("duration") or "").strip()[:50] or None),
@@ -2770,7 +2916,11 @@ def _record_memory(
         elif action in ("introduced", "advanced"):
             if clue.introduced_chapter is None or number < clue.introduced_chapter:
                 clue.introduced_chapter = number
-            if action == "introduced":
+            if (
+                action == "introduced"
+                or clue.resolved_chapter is None
+                or clue.resolved_chapter >= number
+            ):
                 clue.resolution_status = "active"
         clue.version += 1
         clue.updated_at = _now()
@@ -2783,6 +2933,118 @@ def _record_memory(
         chapter_number=number,
         counts=_json(counts),
     ))
+    return counts
+
+
+_COUNTDOWN_RE = re.compile(
+    r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+days?\s+"
+    r"(remaining|left)\b",
+    re.I,
+)
+
+
+def _align_countdown_text(text: str, chapter_text: str) -> str:
+    """Replace a conflicting 'N days left/remaining' with the approved count."""
+
+    if not text or not chapter_text:
+        return text
+    matches = _COUNTDOWN_RE.findall(chapter_text)
+    if not matches:
+        return text
+    raw, _suffix = matches[-1]
+    singular = raw.lower() in ("one", "1")
+
+    def replace(match: re.Match[str]) -> str:
+        return f"{raw} day{'' if singular else 's'} {match.group(2)}"
+
+    return _COUNTDOWN_RE.sub(replace, text)
+
+
+def _align_memory_countdown(parsed: dict[str, Any], chapter_text: str) -> None:
+    """Align remaining-day wording in parsed memory with approved chapter text."""
+
+    if not chapter_text:
+        return
+    summary = str(parsed.get("summary") or "")
+    if summary:
+        parsed["summary"] = _align_countdown_text(summary, chapter_text)
+    fields = (
+        ("facts", ("object",)),
+        ("knowledge", ("fact",)),
+        ("events", ("description",)),
+        ("threads", ("detail",)),
+        ("clues", ("detail",)),
+    )
+    for section, keys in fields:
+        for item in parsed.get(section, []) or []:
+            if not isinstance(item, dict):
+                continue
+            for key in keys:
+                value = item.get(key)
+                if value:
+                    item[key] = _align_countdown_text(str(value), chapter_text)
+
+
+def _store_approved_memory(root: Path, run_id: str) -> dict[str, int] | None:
+    """Store one approved chapter memory, only after explicit approval.
+
+    Returns the stored counts, or None when the author has not approved the
+    chapter. The memory update step runs after approval and this guard keeps
+    unapproved work out of permanent story memory.
+    """
+
+    run = _require_run(root, run_id)
+    steps = _steps(root, run_id)
+    approval = next((s for s in steps if s.step_key == "approval"), None)
+    if approval is None or approval.status != "done":
+        return None
+    data = _load_json(run.input_data)
+    number = int(data.get("chapter_number") or 0)
+    parsed = _parse_memory_sections(_text(steps, "memory_update"))
+    summary = str(parsed.get("summary") or "").strip()
+    with session_scope(root) as session:
+        chapter = session.get(Chapter, str(data.get("chapter_id") or ""))
+        if chapter is None or chapter.project_id != run.project_id:
+            chapter = session.scalars(
+                select(Chapter)
+                .where(Chapter.project_id == run.project_id)
+                .where(Chapter.chapter_number == number)
+            ).first()
+        if chapter is None or not chapter.is_approved:
+            return None
+        chapter_text = str(
+            chapter.approved_content or chapter.draft_content or ""
+        )
+        _align_memory_countdown(parsed, chapter_text)
+        for thread in session.scalars(
+            select(UnresolvedThread)
+            .where(UnresolvedThread.project_id == run.project_id)
+            .where(UnresolvedThread.status == "open")
+        ).all():
+            detail = str(thread.detail or "")
+            aligned = _align_countdown_text(detail, chapter_text)
+            if detail and aligned != detail:
+                thread.detail = aligned
+                thread.version += 1
+                thread.updated_at = _now()
+                session.add(thread)
+        summary = str(parsed.get("summary") or "").strip()
+        counts = _record_memory(session, run, number, parsed)
+        stored = session.get(WorkflowRun, run_id)
+        if stored is not None:
+            stored.status = STATUS_COMPLETED
+            stored.output_data = _json({
+                "chapter_id": chapter.chapter_id,
+                "chapter_number": number,
+                "memory_counts": counts,
+            })
+            stored.completed_at = _now()
+            stored.error = None
+            session.add(stored)
+    if summary and summary.lower().rstrip(".") != "none":
+        base = root / "Chapters" / f"Chapter_{number:03d}"
+        base.mkdir(parents=True, exist_ok=True)
+        _write_markdown(base / "summary.md", f"# Chapter {number} summary\n\n{summary}")
     return counts
 
 
@@ -2846,14 +3108,32 @@ def memory_overview(root: Path) -> dict[str, Any]:
                 UnresolvedThread.opened_chapter, UnresolvedThread.created_at,
             )
         ]
-        clues = [
-            {"clue_id": row.clue_id, "description": row.description,
-             "introduced_chapter": row.introduced_chapter,
-             "resolved_chapter": row.resolved_chapter,
-             "resolution_status": row.resolution_status,
-             "is_red_herring": row.is_red_herring}
-            for row in rows(Clue, Clue.introduced_chapter, Clue.created_at)
-        ]
+        latest_started = max(
+            (int(item.get("chapter_number") or 0) for item in chapters),
+            default=0,
+        )
+        approved_upto = max(
+            (
+                int(item.get("chapter_number") or 0)
+                for item in chapters if item.get("is_approved")
+            ),
+            default=0,
+        )
+        clues = []
+        for row in rows(Clue, Clue.introduced_chapter, Clue.created_at):
+            if (
+                row.introduced_chapter is not None
+                and row.introduced_chapter > latest_started
+            ):
+                continue
+            status = _clue_effective_status(row, approved_upto)
+            clues.append({
+                "clue_id": row.clue_id, "description": row.description,
+                "introduced_chapter": row.introduced_chapter,
+                "resolved_chapter": row.resolved_chapter if status == "resolved" else None,
+                "resolution_status": status,
+                "is_red_herring": row.is_red_herring,
+            })
         updates = [
             {"chapter_number": row.chapter_number,
              "counts": json.loads(row.counts or "{}"), "created_at": row.created_at}
@@ -3122,14 +3402,28 @@ def _write_chapter_files(
         write(base / "summary.md", f"# Chapter {number} summary\n\n{summary}")
 
 
+def _previous_approved_chapter_text(root: Path, number: int) -> str:
+    with session_scope(root) as session:
+        row = session.scalars(
+            select(Chapter)
+            .where(Chapter.project_id == _project_id(root))
+            .where(Chapter.chapter_number < number)
+            .where(Chapter.is_approved == True)  # noqa: E712
+            .order_by(Chapter.chapter_number.desc())
+        ).first()
+        return str(row.approved_content or "") if row is not None else ""
+
+
 def _outline_title(outline: str) -> str:
     for line in outline.splitlines()[:5]:
         if line.strip().lower().startswith("title:"):
-            return line.split(":", 1)[1].strip().strip("*")[:200]
+            return checks.clean_title(line.split(":", 1)[1])
     return ""
 
 
-def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
+def _approve_chapter(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
+    """Save the approved chapter, then run the story memory update."""
+
     run = _require_run(root, run_id)
     _require_waiting(root, run, "approval")
     steps = _steps(root, run_id)
@@ -3142,7 +3436,6 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
     number = int(data.get("chapter_number") or 0)
     outline = str(data.get("approved_outline") or _text(steps, "chapter_outline"))
     approval = next((s for s in steps if s.step_key == "approval"), None)
-    parsed = _parse_memory_sections(_text(steps, "memory_update"))
     word_count = checks.prose_word_count(draft)
     title = _outline_title(outline)
 
@@ -3186,21 +3479,6 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
         chapter.approved_at = _now()
         chapter.updated_at = _now()
         session.add(chapter)
-        chapter_id = chapter.chapter_id
-        counts = _record_memory(session, run, number, parsed)
-
-        stored = session.get(WorkflowRun, run_id)
-        if stored is not None:
-            stored.status = STATUS_COMPLETED
-            stored.current_step = "approval"
-            stored.output_data = _json({
-                "chapter_id": chapter_id,
-                "chapter_number": number,
-                "memory_counts": counts,
-            })
-            stored.completed_at = _now()
-            stored.error = None
-            session.add(stored)
         if approval is not None:
             row = session.get(WorkflowStep, approval.step_id)
             if row is not None:
@@ -3210,9 +3488,9 @@ def _approve_chapter(root: Path, run_id: str) -> dict[str, Any]:
 
     _write_chapter_files(
         root, number, outline=outline, draft=draft, version=version,
-        summary=str(parsed.get("summary") or ""),
     )
-    return run_dict(root, _require_run(root, run_id))
+    # Only now, after explicit approval, run the memory update step.
+    return _resume(root, data_dir, run_id, current_step="memory_update")
 
 
 _SEVERITIES = ("critical", "high", "medium", "low", "advisory")
@@ -3562,7 +3840,7 @@ def _approve_publishing(root: Path, run_id: str) -> dict[str, Any]:
     return run_dict(root, _require_run(root, run_id))
 
 
-def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
+def _approve_editorial(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
     run = _require_run(root, run_id)
     _require_waiting(root, run, "approval")
     steps = _steps(root, run_id)
@@ -3594,7 +3872,6 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
     if proof_text:
         audits_block += f"\n\n## Proofreading notes\n{proof_text}"
 
-    parsed = _parse_memory_sections(_text(steps, "memory_update"))
     word_count = len(final_text.split())
     with session_scope(root) as session:
         chapter = _editorial_chapter(root, run)
@@ -3643,6 +3920,7 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
         ))
         chapter.draft_content = final_text
         chapter.approved_content = final_text
+        chapter.title = checks.clean_title(chapter.title or "") or chapter.title
         chapter.word_count = word_count
         chapter.status = "approved"
         chapter.is_approved = True
@@ -3650,21 +3928,6 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
         chapter.approved_at = _now()
         chapter.updated_at = _now()
         session.add(chapter)
-        chapter_id = chapter.chapter_id
-        counts = _record_memory(session, run, number, parsed)
-
-        stored = session.get(WorkflowRun, run_id)
-        if stored is not None:
-            stored.status = STATUS_COMPLETED
-            stored.current_step = "approval"
-            stored.output_data = _json({
-                "chapter_id": chapter_id,
-                "chapter_number": number,
-                "memory_counts": counts,
-            })
-            stored.completed_at = _now()
-            stored.error = None
-            session.add(stored)
         if approval is not None:
             row = session.get(WorkflowStep, approval.step_id)
             if row is not None:
@@ -3674,13 +3937,13 @@ def _approve_editorial(root: Path, run_id: str) -> dict[str, Any]:
 
     _write_chapter_files(
         root, number, draft=final_text, version=version, audits=audits_block,
-        summary=str(parsed.get("summary") or ""),
     )
-    return run_dict(root, _require_run(root, run_id))
+    # Only now, after explicit approval, run the memory update step.
+    return _resume(root, data_dir, run_id, current_step="memory_update")
 
 
 def approve(
-    root: Path, run_id: str, *, title: str | None, logline: str | None
+    root: Path, data_dir: Path, run_id: str, *, title: str | None, logline: str | None
 ) -> dict[str, Any]:
     """Author approval. Bible runs write a Story Bible; creative runs write a concept."""
 
@@ -3688,9 +3951,9 @@ def approve(
     if run.workflow_type == PUBLISHING_WORKFLOW_TYPE:
         return _approve_publishing(root, run_id)
     if run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
-        return _approve_editorial(root, run_id)
+        return _approve_editorial(root, data_dir, run_id)
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
-        return _approve_chapter(root, run_id)
+        return _approve_chapter(root, data_dir, run_id)
     if run.workflow_type == PLOT_WORKFLOW_TYPE:
         return _approve_plot(root, run_id)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
@@ -3810,6 +4073,13 @@ def regenerate_step(
     steps = _steps(root, run_id)
     if not any(step.step_key == step_key for step in steps):
         raise WorkflowStateError("That step is not part of this run.")
+    if step_key == "memory_update" and run.workflow_type in (
+        CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE,
+    ):
+        raise WorkflowStateError(
+            "The story memory update runs only after you approve the chapter. "
+            "It cannot be written again on its own."
+        )
     reset_keys = {step_key}
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
         if step_key == "chapter_outline":

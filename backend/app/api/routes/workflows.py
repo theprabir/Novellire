@@ -381,14 +381,18 @@ async def choose_direction(
     response_model=WorkflowRunSummary,
     summary="Approve the concept",
 )
-def approve_concept(
-    project: OpenProjectDep, run_id: str, payload: ApproveConceptRequest
+async def approve_concept(
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    run_id: str,
+    payload: ApproveConceptRequest,
 ) -> WorkflowRunSummary:
     """Store the approved concept. This is the only way a concept becomes canon."""
 
     return WorkflowRunSummary(
         **engine.approve(
-            project.layout.root, run_id, title=payload.title, logline=payload.logline
+            project.layout.root, settings.data_dir, run_id,
+            title=payload.title, logline=payload.logline,
         )
     )
 

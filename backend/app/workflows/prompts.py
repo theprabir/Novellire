@@ -598,25 +598,49 @@ def _outline_scene_guidance(data: dict[str, Any]) -> str:
     )
 
 
+_CONTINUITY_RULES = (
+    "Continuity rules (must follow): Do not copy, repeat or paraphrase any "
+    "sentence or paragraph from the previous approved chapter. The previous "
+    "chapter text is for continuity only; begin after its final sentence with "
+    "new action. Never retell a scene or encounter that an earlier approved "
+    "chapter already showed. Keep every object, sample, clue and piece of "
+    "evidence separate and exact: use the same name, material and origin, "
+    "never merge two objects into one, and never invent a duplicate of an "
+    "object already taken. If a new item appears, make it clearly different "
+    "and distinct. Keep the exact story day, time of day and remaining-day "
+    "count from the approved outline and earlier approved chapters. Never "
+    "write a different day or a different number of days left. Do not rename "
+    "characters or change established facts."
+)
+
+
 def chapter_outline_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = [_chapter_context_block(data)]
     parts.append(
         f"Task: write the detailed outline for chapter "
         f"{data.get('chapter_number') or '?'}, scene by scene, "
-        "before any prose is written. First line: the chapter title as "
-        "'Title: <>'. Then for each scene use exactly this format:\n\n"
+        "before any prose is written. First line: write the real chapter title "
+        "as 'Title: The chapter title'. Never write angle brackets, quotes, "
+        "Markdown or placeholder text around any value. Then for each scene use "
+        "this format, writing the actual value after each colon:\n\n"
         "## Scene 1\n"
-        "Location: <>\nTime: <>\nCharacters: <>\nPOV: <>\nTarget words: <>\n"
-        "Objective: <>\nConflict: <>\nNew information: <>\nOutcome: <>\n"
-        "Transition: <>\n\n"
+        "Location: The place\nTime: The story day and time\n"
+        "Characters: Full names\nPOV: The point-of-view character\n"
+        "Target words: A number\nObjective: What the POV character wants\n"
+        "Conflict: What blocks them\nNew information: What changes or is learned\n"
+        "Outcome: What happens\nTransition: How the scene moves to the next\n\n"
         "Repeat with Scene 2, Scene 3 and so on. "
         + _outline_scene_guidance(data)
         + " Group the scenes so scenes 1 to the midpoint are part 1 "
         "and the rest are part 2. Keep every scene tied to the approved outline. Do "
         "not write the chapter prose. Continue from where the latest previous "
         "approved chapter ends; do not plan scenes that retell events it already "
-        "shows. If the author asked for changes that conflict with the plot-plan "
-        "outline, follow the author's changes."
+        "shows. Keep the same story day, time of day and remaining-day count as the "
+        "previous approved chapter, and never move the clock backwards without a "
+        "stated reason. Treat every object, sample, clue and piece of evidence as "
+        "one fixed object; do not change its material, origin or name, and do not "
+        "invent a second copy. If the author asked for changes that conflict with "
+        "the plot-plan outline, follow the author's changes."
         + _chapter_length_note(data, outline=True)
     )
     note = _revision_note({**data, "revisions": data.get("outline_revisions")}, "the outline")
@@ -650,7 +674,8 @@ def chapter_draft_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "summary of the plan. Respect the approved outline, the writing style "
         "guide (point of view, tense and voice) and the Story Bible. Keep mystery "
         "information boundaries: a character must not know what they have not "
-        "learned yet."
+        "learned yet.\n\n"
+        + _CONTINUITY_RULES
     )
     note = _revision_note(data, "the draft")
     if note:
@@ -724,6 +749,7 @@ def _draft_outline_parts(data: dict[str, Any]) -> list[str]:
             "previous approved chapter and do not repeat events it already shows:\n"
             + outline
         )
+    parts.append(_CONTINUITY_RULES)
     return parts
 
 
@@ -759,7 +785,9 @@ def chapter_draft_part1_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "the later scenes. Respect the approved outline, the writing style guide "
         "(point of view, tense and voice) and the Story Bible. Keep mystery "
         "information boundaries: a character must not know what they have not "
-        "learned yet."
+        "learned yet. Start directly in new action after the previous approved "
+        "chapter ending; do not reopen with its last paragraphs, setting summary "
+        "or repeated scene."
     )
     note = _revision_note(data, "the draft")
     if note:
@@ -856,6 +884,37 @@ def chapter_draft_trim_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def chapter_draft_repair_messages(data: dict[str, Any]) -> list[dict[str, str]]:
+    parts = _draft_outline_parts(data)
+    draft = str(data.get("previous_draft") or "").strip()
+    findings = data.get("local_findings") or []
+    finding_lines: list[str] = []
+    for item in findings:
+        if isinstance(item, dict):
+            check = str(item.get("check") or "problem").replace("_", " ")
+            message = str(item.get("message") or "").strip()
+            if message:
+                finding_lines.append(f"- {check}: {message}")
+    if finding_lines:
+        parts.append("Problems found by local checks:\n" + "\n".join(finding_lines))
+    if draft:
+        parts.append("The chapter draft to repair:\n" + draft)
+    parts.append(
+        "Task: repair the chapter draft above. Fix only the listed local problems. "
+        "Remove copied or repeated text from earlier chapters and replace it with "
+        "new prose that moves the story forward after the previous approved chapter. "
+        "If the point of view is wrong, rewrite in the outline's point of view. Keep "
+        "every scene, plot event, name, object, fact and the ending, and keep the "
+        "chapter length inside the author's range. Do not copy from earlier chapters, "
+        "do not add new plot and do not add notes, titles, labels or word counts. "
+        "Write the complete repaired chapter text only as natural prose."
+    )
+    return [
+        {"role": "system", "content": _BASE},
+        {"role": "user", "content": "\n\n".join(p for p in parts if p)},
+    ]
+
+
 def _editorial_parts(data: dict[str, Any]) -> list[str]:
     parts = [_chapter_context_block(data)]
     text = str(data.get("chapter_text") or "")
@@ -889,7 +948,8 @@ def audit_plot_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         data,
         "Task: audit this chapter against the approved master plot and the "
         "chapter outline as an independent reviewer. Do not use the writer's "
-        f"reasoning. Check plot function, conflict, stakes and pacing. {_RULE}",
+        "reasoning. Check plot function, conflict, stakes and pacing. Flag any "
+        f"scene that retells events already shown in an earlier approved chapter. {_RULE}",
     )
 
 
@@ -898,7 +958,11 @@ def audit_continuity_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         data,
         "Task: audit this chapter for continuity as an independent reviewer. "
         "Do not use the writer's reasoning. Check facts, names, dates, places, "
-        f"objects and what each character can know, against the context. {_RULE}",
+        "objects, each object's material and origin, and what each character can "
+        "know, against the context. Flag any sentence or paragraph copied or closely "
+        "repeated from an earlier approved chapter, any day, time or remaining-day "
+        "count that conflicts with earlier approved chapters, and any object, sample "
+        f"or clue described differently or merged with another. {_RULE}",
     )
 
 
@@ -946,6 +1010,18 @@ def _repair_parts(data: dict[str, Any]) -> list[str]:
 
 def repair_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     parts = _repair_parts(data)
+    finding_lines: list[str] = []
+    for item in data.get("local_findings") or []:
+        if not isinstance(item, dict):
+            continue
+        check = str(item.get("check") or "problem").replace("_", " ")
+        message = str(item.get("message") or "").strip()
+        if message:
+            finding_lines.append(f"- {check}: {message}")
+    if finding_lines:
+        parts.append(
+            "Problems found by local checks:\n" + "\n".join(finding_lines)
+        )
     parts.append(
         "Task: repair this chapter. Fix only the problems the audits name. "
         "Keep every unaffected line word for word. Do not add new scenes, "
@@ -1012,26 +1088,42 @@ def memory_update_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         parts.append(f"The approved chapter text:\n{final_text}")
     parts.append(
         "Task: update the story memory for chapter "
-        f"{data.get('chapter_number') or '?'} from the approved text only. "
+        f"{data.get('chapter_number') or '?'} from the approved text only.\n\n"
+        "Accuracy rules:\n"
+        "- Record only what the approved text shows. Do not invent facts, do not "
+        "rewrite the chapter, and do not add new plot.\n"
+        "- Copy the exact story day, time of day and remaining-day count from the "
+        "approved text. In the Summary, Event Date and Thread Detail, never write a "
+        "different day or a different number of days left. If the chapter does not "
+        "name a day, use the latest known day from the story memory and the time "
+        "shown in the chapter.\n"
+        "- Keep every object, sample, clue and piece of evidence separate and exact. "
+        "Do not merge two objects into one fact, and do not give an object a material "
+        "or origin the approved text does not give it.\n"
+        "- Characters: write full names separated by semicolons. Keep roles or "
+        "descriptions inside parentheses; do not split a parenthetical description "
+        "at a comma into another character.\n"
+        "- Use Clue update Action: resolved only when the approved text actually "
+        "answers the clue in this chapter; otherwise use introduced or advanced.\n\n"
         "Write exactly these sections, in this order:\n\n"
         "## Summary\n"
         "One short paragraph: what happens in this chapter from beginning to end, "
         "in story order. Cover the whole chapter, including the ending and every "
         "major death, revelation or change of location.\n\n"
         "## Fact: <subject>\n"
-        "Predicate: <>\nObject: <>\nCategory: <>\n\n"
+        "Predicate: ...\nObject: ...\nCategory: ...\n\n"
         "## Knowledge: <character name, or Reader>\n"
         "Type: knows, believes, suspects or false belief\nFact: one short sentence\n\n"
         "## Event: <title>\n"
-        "Date: <>\nDuration: <>\nLocation: <>\nCharacters: <>\nDescription: <>\n\n"
+        "Date: ...\nDuration: ...\nLocation: ...\n"
+        "Characters: Full Name; Second Full Name (role, detail)\nDescription: ...\n\n"
         "## Thread: <open question>\n"
-        "Status: open or resolved\nDetail: <>\n\n"
+        "Status: open or resolved\nDetail: ...\n\n"
         "## Clue update: <clue label already used in the story>\n"
-        "Action: introduced, advanced or resolved\nDetail: <>\n\n"
+        "Action: introduced, advanced or resolved\nDetail: ...\n\n"
         "Repeat the Fact, Knowledge, Event, Thread and Clue update blocks as "
         "needed. Write 'None.' under a heading when the chapter has nothing of "
-        "that kind. Record only what the approved text shows. Do not invent "
-        "facts, do not rewrite the chapter, and do not add new plot."
+        "that kind."
     )
     return [
         {"role": "system", "content": _BASE},
@@ -1162,6 +1254,8 @@ def messages_for_step(step_key: str, data: dict[str, Any]) -> list[dict[str, str
         return chapter_draft_extension_messages(data)
     if step_key == "chapter_draft_trim":
         return chapter_draft_trim_messages(data)
+    if step_key == "chapter_draft_repair":
+        return chapter_draft_repair_messages(data)
     if step_key == "audit_plot":
         return audit_plot_messages(data)
     if step_key == "audit_continuity":
@@ -1198,6 +1292,7 @@ __all__ = [
     "chapter_draft_messages",
     "chapter_draft_part1_messages",
     "chapter_draft_part2_messages",
+    "chapter_draft_repair_messages",
     "chapter_draft_trim_messages",
     "chapter_outline_messages",
     "chapters_messages",
