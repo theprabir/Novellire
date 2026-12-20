@@ -1277,6 +1277,39 @@ describe("App shell", () => {
     await waitFor(() => expect(api.continueBible).toHaveBeenCalledWith("run-1", ""));
   });
 
+  it("reruns the bible from the newest concept with an author note", async () => {
+    vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
+    vi.mocked(api.fetchBibleWorkflow).mockResolvedValue({
+      run: bibleRun({ status: "completed" }),
+      concept: { ...CONCEPT, concept_id: "concept-2", title: "The Last Light Returns" },
+      bible: PREVIOUS_BIBLE,
+      concept_changed: true,
+    });
+    vi.mocked(api.fetchResearch).mockResolvedValue({
+      sources: [],
+      notes: [],
+      concept: { ...CONCEPT, concept_id: "concept-2", title: "The Last Light Returns" },
+      bible: PREVIOUS_BIBLE,
+    });
+
+    render(<App />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Research and Story Bible" }),
+    );
+    expect(await screen.findByText(/newer approved concept/)).toBeInTheDocument();
+    await userEvent.type(
+      screen.getByLabelText("What should change? (optional)"),
+      "Use the new hero.",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rerun Research and Story Bible" }),
+    );
+    await waitFor(() =>
+      expect(api.startBibleWorkflow).toHaveBeenCalledWith("Use the new hero."),
+    );
+  });
+
   it("keeps the previous bible visible while a new run is open, failed, or cancelled", async () => {
     vi.mocked(api.fetchProject).mockResolvedValue(PROJECT);
 

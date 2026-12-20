@@ -172,7 +172,7 @@ export function useCreativeWorkflow(projectId: string | null): CreativeWorkflow 
 export interface BibleWorkflow extends Omit<RunState<BibleOverview>, "data"> {
   overview: BibleOverview | null;
   research: ResearchOverview | null;
-  start: () => Promise<boolean>;
+  start: (note?: string) => Promise<boolean>;
   continueBible: (note: string) => Promise<boolean>;
   approve: () => Promise<boolean>;
   addSource: (input: {
@@ -210,7 +210,7 @@ export function useBibleWorkflow(projectId: string | null): BibleWorkflow {
       concept: state.data?.concept ?? null,
       bible: state.data?.bible ?? null,
     },
-    start: () => state.act(() => startBibleWorkflow()),
+    start: (note = "") => state.act(() => startBibleWorkflow(note)),
     continueBible: (note) => state.act(() => continueBible(runId, note)),
     approve: () => state.act(() => approveConcept(runId, {})),
     addSource: (input) =>
@@ -238,7 +238,7 @@ export function useBibleWorkflow(projectId: string | null): BibleWorkflow {
 
 export interface PlotWorkflow extends Omit<RunState<PlotOverview>, "data"> {
   overview: PlotOverview | null;
-  start: () => Promise<boolean>;
+  start: (note?: string) => Promise<boolean>;
   approve: () => Promise<boolean>;
 }
 
@@ -250,7 +250,7 @@ export function usePlotWorkflow(projectId: string | null): PlotWorkflow {
   return {
     ...state,
     overview: state.data,
-    start: () => state.act(() => startPlotWorkflow()),
+    start: (note = "") => state.act(() => startPlotWorkflow(note)),
     approve: () => state.act(() => approveConcept(runId, {})),
   };
 }

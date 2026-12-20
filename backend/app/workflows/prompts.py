@@ -237,6 +237,9 @@ def scenario_messages(data: dict[str, Any]) -> list[dict[str, str]]:
     research = _research_block(data)
     if research:
         parts.append(f"Research the author already recorded, for reference:\n{research}")
+    note = _revision_note(data, "the research and Story Bible plan")
+    if note:
+        parts.append(note)
     return [
         {"role": "system", "content": _BASE},
         {"role": "user", "content": "\n\n".join(parts)},
@@ -351,6 +354,9 @@ def overview_messages(data: dict[str, Any]) -> list[dict[str, str]]:
         "the central tensions and the period the story covers. End with a short "
         "'Open questions' list naming anything the sections left undecided."
     )
+    note = _revision_note(data, "the Story Bible")
+    if note:
+        parts.append(note)
     return [
         {"role": "system", "content": _BASE},
         {"role": "user", "content": "\n\n".join(parts)},

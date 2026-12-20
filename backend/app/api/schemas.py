@@ -628,6 +628,10 @@ class BibleWorkflowOverview(BaseModel):
     run: WorkflowRunSummary | None = None
     concept: ConceptSummary | None = None
     bible: StoryBibleSummary | None = None
+    concept_changed: bool = Field(
+        default=False,
+        description="True when Creative development has a newer approved concept than the bible.",
+    )
 
 
 class ResearchOverview(BaseModel):
@@ -665,6 +669,12 @@ class ContinueBibleRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class StartPhaseRequest(BaseModel):
+    """Body of a phase start or rerun, with an optional author note."""
+
+    note: str = Field(default="", max_length=2000)
+
+
 
 class PlotPlanSummary(BaseModel):
     """An approved plot plan. Only author approval creates one."""
@@ -690,6 +700,10 @@ class PlotWorkflowOverview(BaseModel):
     run: WorkflowRunSummary | None = None
     bible: StoryBibleSummary | None = None
     plot: PlotPlanSummary | None = None
+    bible_changed: bool = Field(
+        default=False,
+        description="True when Research and Story Bible has a newer approved bible than the plot.",
+    )
 
 
 class ChapterDraftSummary(BaseModel):

@@ -31,6 +31,7 @@ from app.api.schemas import (
     ReviseConceptRequest,
     StartChapterRequest,
     StartEditorialRequest,
+    StartPhaseRequest,
     StartWorkflowRequest,
     WorkflowRunSummary,
 )
@@ -66,10 +67,16 @@ def bible_overview(project: OpenProjectDep) -> BibleWorkflowOverview:
 
     root = project.layout.root
     bible = engine.latest_bible(root)
+    concept = engine.approved_concept(root)
     return BibleWorkflowOverview(
         run=engine.latest_typed(root, engine.BIBLE_WORKFLOW_TYPE),
-        concept=engine.approved_concept(root),
+        concept=concept,
         bible=engine.bible_dict(bible) if bible else None,
+        concept_changed=bool(
+            concept
+            and bible
+            and (bible.concept_id or "") != concept["concept_id"]
+        ),
     )
 
 
@@ -84,6 +91,11 @@ def plot_overview(project: OpenProjectDep) -> PlotWorkflowOverview:
         run=engine.latest_typed(root, engine.PLOT_WORKFLOW_TYPE),
         bible=engine.bible_dict(bible) if bible else None,
         plot=engine.plot_dict(plan) if plan else None,
+        bible_changed=bool(
+            bible
+            and plan
+            and (plan.bible_id or "") != bible.bible_id
+        ),
     )
 
 
@@ -94,11 +106,16 @@ def plot_overview(project: OpenProjectDep) -> PlotWorkflowOverview:
     summary="Start plot architecture",
 )
 async def start_plot(
-    project: OpenProjectDep, settings: SettingsDep
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    payload: StartPhaseRequest | None = None,
 ) -> WorkflowRunSummary:
-    """Create a run from the approved Story Bible and begin the master plot."""
+    """Start or rerun the plot from the newest approved Story Bible."""
 
-    return WorkflowRunSummary(**engine.start_plot(project.layout.root, settings.data_dir))
+    note = payload.note if payload else ""
+    return WorkflowRunSummary(
+        **engine.start_plot(project.layout.root, settings.data_dir, note=note)
+    )
 
 
 @router.get("/memory", response_model=MemoryOverview, summary="Read story memory")
@@ -302,11 +319,16 @@ def add_note(
     summary="Start research and Story Bible",
 )
 async def start_bible(
-    project: OpenProjectDep, settings: SettingsDep
+    project: OpenProjectDep,
+    settings: SettingsDep,
+    payload: StartPhaseRequest | None = None,
 ) -> WorkflowRunSummary:
-    """Create a run from the approved concept and begin the research plan."""
+    """Start or rerun the research from the newest approved concept."""
 
-    return WorkflowRunSummary(**engine.start_bible(project.layout.root, settings.data_dir))
+    note = payload.note if payload else ""
+    return WorkflowRunSummary(
+        **engine.start_bible(project.layout.root, settings.data_dir, note=note)
+    )
 
 
 @router.post(

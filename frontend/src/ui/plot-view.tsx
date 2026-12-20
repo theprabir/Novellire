@@ -6,8 +6,10 @@
  * approval saves the plan as canon.
  */
 
+import { useState } from "react";
+
 import { usePlotWorkflow } from "../hooks/use-workflow.ts";
-import type { PlotPlan } from "../services/client.ts";
+import type { PlotPlan, StoryBible } from "../services/client.ts";
 import { formatDateTime } from "./format.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
@@ -125,6 +127,85 @@ function ApprovedPlot({
   );
 }
 
+function PlotRerunPanel({
+  bible,
+  bibleChanged,
+  firstTime,
+  busy,
+  onStart,
+}: {
+  bible: StoryBible | null;
+  bibleChanged: boolean;
+  firstTime: boolean;
+  busy: boolean;
+  onStart: (note: string) => void;
+}) {
+  const [note, setNote] = useState("");
+
+  return (
+    <Panel
+      title={firstTime ? "The master plot, from the Story Bible" : "Rerun plot architecture"}
+      description={
+        firstTime
+          ? "From the approved Story Bible, Novellire writes the master plot, the mystery architecture, the story timeline, the character arcs and the chapter outlines, then validates the plan. You approve it before anything is saved as canon."
+          : "A rerun starts from the newest approved Story Bible. Add a note for what should change, then rerun the phase. The approved plot plan stays in the novel until you approve the new one."
+      }
+      className="panel--wide"
+    >
+      {bible ? (
+        <>
+          <p>
+            Approved Story Bible: <strong>{bible.title}</strong>
+          </p>
+          {bibleChanged ? (
+            <p className="notice notice--warning" role="alert">
+              Research and Story Bible has a newer approved bible. This rerun will build the plot from
+              that new Story Bible.
+            </p>
+          ) : null}
+          <div className="field">
+            <label className="field__label" htmlFor="plot-rerun-note">
+              What should change? (optional)
+            </label>
+            <textarea
+              id="plot-rerun-note"
+              className="input"
+              rows={2}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              maxLength={2000}
+              placeholder="Keep the same ending and give chapter seven a new turn."
+            />
+            <p className="field__hint">
+              To change the Story Bible first, rerun Research and Story Bible. This phase then takes
+              its newest approved bible.
+            </p>
+          </div>
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="button button--primary"
+              onClick={() => onStart(note.trim())}
+              disabled={busy}
+            >
+              {busy
+                ? "Starting…"
+                : firstTime
+                  ? "Start plot architecture"
+                  : "Rerun plot architecture"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">
+          Approve a Story Bible in Research and Story Bible first. The plot starts from
+          that bible.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
 export function PlotView({
   projectId,
   projectName,
@@ -136,7 +217,15 @@ export function PlotView({
   const run = workflow.overview?.run ?? null;
   const bible = workflow.overview?.bible ?? null;
   const plan = workflow.overview?.plot ?? null;
+  const bibleChanged = workflow.overview?.bible_changed ?? false;
   const waiting = run?.status === "waiting_author" ? run.current_step : null;
+  const working = run !== null && (run.status === "running" || run.active);
+  const canRerun =
+    bible !== null &&
+    !working &&
+    (run === null
+      ? plan !== null
+      : run.status === "completed" || run.status === "failed" || run.status === "cancelled");
   // The open run shows its new master plot as a step panel. Hide the previous
   // plan's master plot only when it is the same text, so no text is repeated.
   // The rest of the previously approved plan stays visible.
@@ -165,34 +254,13 @@ export function PlotView({
         ) : null}
 
         {!run && !plan ? (
-          <Panel
-            title="The master plot, from the Story Bible"
-            description="From the approved Story Bible, Novellire writes the master plot, the mystery architecture, the story timeline, the character arcs and the chapter outlines, then validates the plan. You approve it before anything is saved as canon."
-            className="panel--wide"
-          >
-            {bible ? (
-              <>
-                <p>
-                  Approved Story Bible: <strong>{bible.title}</strong>
-                </p>
-                <div className="panel__actions">
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={() => void workflow.start()}
-                    disabled={workflow.busy}
-                  >
-                    {workflow.busy ? "Starting…" : "Start plot architecture"}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className="muted">
-                Approve a Story Bible in Research and Story Bible first. The plot starts from
-                that bible.
-              </p>
-            )}
-          </Panel>
+          <PlotRerunPanel
+            bible={bible}
+            bibleChanged={bibleChanged}
+            firstTime
+            busy={workflow.busy}
+            onStart={(note) => void workflow.start(note)}
+          />
         ) : null}
 
         {run ? (
@@ -202,20 +270,7 @@ export function PlotView({
               busy={workflow.busy}
               onRetry={() => void workflow.retry()}
               onCancel={() => void workflow.cancel()}
-            >
-              {run.status === "completed" ? (
-                <div className="panel__actions">
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => void workflow.start()}
-                    disabled={workflow.busy}
-                  >
-                    Start again
-                  </button>
-                </div>
-              ) : null}
-            </RunPanel>
+            />
 
             <RevisionsPanel
               run={run}
@@ -249,26 +304,17 @@ export function PlotView({
           </>
         ) : null}
 
-        {plan ? <ApprovedPlot plan={plan} showMasterPlot={showPreviousMasterPlot} /> : null}
-
-        {!run && plan ? (
-          <Panel title="Run a new plot" className="panel--wide">
-            <p className="muted">
-              The approved plot plan above is saved. Starting again plans a new plot from the
-              approved Story Bible.
-            </p>
-            <div className="panel__actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => void workflow.start()}
-                disabled={workflow.busy}
-              >
-                Start again
-              </button>
-            </div>
-          </Panel>
+        {canRerun ? (
+          <PlotRerunPanel
+            bible={bible}
+            bibleChanged={bibleChanged}
+            firstTime={false}
+            busy={workflow.busy}
+            onStart={(note) => void workflow.start(note)}
+          />
         ) : null}
+
+        {plan ? <ApprovedPlot plan={plan} showMasterPlot={showPreviousMasterPlot} /> : null}
       </div>
     </section>
   );

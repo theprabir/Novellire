@@ -462,7 +462,7 @@ def run_dict(root: Path, run: WorkflowRun) -> dict[str, Any]:
             *[str(item) for item in data.get("revisions") or []],
             *[str(item) for item in data.get("outline_revisions") or []],
         ],
-        "concept_id": output.get("concept_id"),
+        "concept_id": output.get("concept_id") or data.get("concept_id"),
         "bible_id": output.get("bible_id"),
         "plot_id": output.get("plot_id"),
         "chapter_id": data.get("chapter_id") or output.get("chapter_id"),
@@ -664,6 +664,19 @@ def _latest_concept_row(root: Path) -> StoryConcept | None:
     return _latest_row(root, StoryConcept)
 
 
+def _row_by_id(root: Path, model: Any, row_id: str) -> Any | None:
+    """One stored record from this novel, or None if the id is missing."""
+
+    if not row_id:
+        return None
+    with session_scope(root) as session:
+        row = session.get(model, row_id)
+        if row is None or row.project_id != _project_id(root):
+            return None
+        session.expunge(row)
+        return row
+
+
 def latest_bible(root: Path) -> StoryBibleRecord | None:
     return _latest_row(root, StoryBibleRecord)
 
@@ -689,16 +702,29 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
     ):
         data[key] = _text(steps, key)
     if run.workflow_type == BIBLE_WORKFLOW_TYPE:
-        concept = _latest_concept_row(root)
-        if concept:
-            data["concept"] = concept.summary
-            data["concept_title"] = concept.title
-            data["concept_logline"] = concept.logline
-            data["concept_id"] = concept.concept_id
+        # Each run keeps the concept it started from, so a rerun uses the newest
+        # approved concept from Creative development without changing an older run.
+        stored_concept = str(data.get("concept_summary") or "").strip()
+        if stored_concept:
+            data["concept"] = stored_concept
+            data["concept_title"] = str(data.get("concept_title") or "")
+            data["concept_logline"] = str(data.get("concept_logline") or "")
+            data["concept_id"] = str(data.get("concept_id") or "")
+        else:
+            concept = _row_by_id(
+                root, StoryConcept, str(data.get("concept_id") or "")
+            ) or _latest_concept_row(root)
+            if concept:
+                data["concept"] = concept.summary
+                data["concept_title"] = concept.title
+                data["concept_logline"] = concept.logline
+                data["concept_id"] = concept.concept_id
         data["research_sources"] = _research_sources(root)
         data["research_notes"] = _research_notes(root)
     if run.workflow_type == PLOT_WORKFLOW_TYPE:
-        bible = latest_bible(root)
+        bible = _row_by_id(
+            root, StoryBibleRecord, str(data.get("bible_id") or "")
+        ) or latest_bible(root)
         if bible:
             data["bible_title"] = bible.title
             data["bible_overview"] = bible.overview
@@ -716,7 +742,10 @@ def _prompt_data(root: Path, run: WorkflowRun) -> dict[str, Any]:
             data["bible_timeline"] = _format_sections(
                 json.loads(bible.timeline_data or "[]"), "Timeline", "title"
             )
-        concept = _latest_concept_row(root)
+        concept = (
+            _row_by_id(root, StoryConcept, str(bible.concept_id or ""))
+            if bible and bible.concept_id else None
+        ) or _latest_concept_row(root)
         if concept:
             data["concept"] = concept.summary
     if run.workflow_type in (CHAPTER_WORKFLOW_TYPE, EDITORIAL_WORKFLOW_TYPE):
@@ -1773,8 +1802,16 @@ def _approve_bible(root: Path, run_id: str) -> dict[str, Any]:
     if not overview:
         raise WorkflowStateError("There is no Story Bible to approve. Continue the run first.")
 
-    concept = _latest_concept_row(root)
-    title = (concept.title if concept else "Story Bible")[:200]
+    data = _load_json(run.input_data)
+    concept_id = str(data.get("concept_id") or "").strip()
+    concept = _row_by_id(root, StoryConcept, concept_id) if concept_id else None
+    if concept is None and not concept_id:
+        concept = _latest_concept_row(root)
+    title = str(
+        data.get("concept_title")
+        or (concept.title if concept else "")
+        or "Story Bible"
+    )[:200]
     dossier = _text(steps, "dossier")
     characters, world, relationships, timeline = _parse_bible_sections(steps)
     approval = next((s for s in steps if s.step_key == "approval"), None)
@@ -1783,7 +1820,7 @@ def _approve_bible(root: Path, run_id: str) -> dict[str, Any]:
         bible = StoryBibleRecord(
             project_id=run.project_id,
             run_id=run_id,
-            concept_id=concept.concept_id if concept else None,
+            concept_id=concept_id or (concept.concept_id if concept else None),
             title=title,
             overview=overview,
             research_dossier=dossier,
@@ -2003,7 +2040,8 @@ def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
         raise WorkflowStateError(
             "There is no plot to approve. Continue the run first."
         )
-    bible = latest_bible(root)
+    bible_id = str(_load_json(run.input_data).get("bible_id") or "").strip()
+    bible = _row_by_id(root, StoryBibleRecord, bible_id) or latest_bible(root)
     title = (bible.title if bible else "Plot plan")[:200]
     mystery = _text(steps, "mystery")
     validation = _text(steps, "plot_validation")
@@ -2139,8 +2177,13 @@ def revise_plot(
     return _revise_at_approval(root, data_dir, run_id, note=note, keep_steps=set())
 
 
-def start_plot(root: Path, data_dir: Path) -> dict[str, Any]:
-    """Create a plot architecture run from the approved Story Bible."""
+def start_plot(root: Path, data_dir: Path, *, note: str = "") -> dict[str, Any]:
+    """Create a plot architecture run from the newest approved Story Bible.
+
+    A rerun uses the latest approved bible, so it takes the new content after a
+    Story Bible rerun. The previous approved plot plan stays in the novel until
+    the new run is approved.
+    """
 
     bible = latest_bible(root)
     if bible is None:
@@ -2157,6 +2200,7 @@ def start_plot(root: Path, data_dir: Path) -> dict[str, Any]:
             "A plot run is already open. Finish it, resume it, "
             "or cancel it first."
         )
+    clean_note = " ".join(note.split())[:2000]
     with session_scope(root) as session:
         run = WorkflowRun(
             project_id=_project_id(root),
@@ -2165,7 +2209,7 @@ def start_plot(root: Path, data_dir: Path) -> dict[str, Any]:
             current_step="master_plot",
             input_data=_json({
                 "bible_id": bible.bible_id,
-                "revisions": [],
+                "revisions": [clean_note] if clean_note else [],
             }),
         )
         session.add(run)
@@ -2238,8 +2282,14 @@ def get_research(root: Path) -> dict[str, Any]:
     }
 
 
-def start_bible(root: Path, data_dir: Path) -> dict[str, Any]:
-    """Create a research and Story Bible run from the approved concept."""
+def start_bible(root: Path, data_dir: Path, *, note: str = "") -> dict[str, Any]:
+    """Create a research and Story Bible run from the newest approved concept.
+
+    A rerun always reads the latest concept approved in Creative development.
+    The new run keeps a copy of that concept, so the bible it writes belongs to
+    the concept it started from. The previous approved bible stays in the novel
+    until this run is approved.
+    """
 
     concept = _latest_concept_row(root)
     if concept is None:
@@ -2254,6 +2304,7 @@ def start_bible(root: Path, data_dir: Path) -> dict[str, Any]:
         raise WorkflowStateError(
             "A research run is already open. Finish it, resume it, or cancel it first."
         )
+    clean_note = " ".join(note.split())[:2000]
     with session_scope(root) as session:
         run = WorkflowRun(
             project_id=_project_id(root),
@@ -2262,7 +2313,10 @@ def start_bible(root: Path, data_dir: Path) -> dict[str, Any]:
             current_step="scenario",
             input_data=_json({
                 "concept_id": concept.concept_id,
-                "revisions": [],
+                "concept_title": concept.title,
+                "concept_logline": concept.logline,
+                "concept_summary": concept.summary,
+                "revisions": [clean_note] if clean_note else [],
                 "research_sources": _research_sources(root),
                 "research_notes": _research_notes(root),
             }),

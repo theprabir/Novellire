@@ -754,6 +754,59 @@ def test_bible_revise_rewrites_after_the_plan(
     assert app_client.get("/api/workflows/bible").json()["bible"] is None
 
 
+def test_bible_rerun_uses_the_newest_approved_concept(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_bible(app_client)
+    first = app_client.get("/api/workflows/bible").json()
+    assert first["bible"]["title"] == "The Last Light"
+    assert first["concept_changed"] is False
+
+    # The author changes the story idea in Creative development and approves a new concept.
+    changed = app_client.post(
+        "/api/workflows/creative/start",
+        json={"idea": IDEA + " Add a second keeper on the island.", "genre": "Mystery"},
+    )
+    assert changed.status_code == 201, changed.text
+    second_id = changed.json()["run_id"]
+    waiting_at(app_client, second_id, "brainstorm")
+    app_client.post(
+        f"/api/workflows/runs/{second_id}/choose",
+        json={"direction": "Option 2: The last light", "note": ""},
+    )
+    waiting_at(app_client, second_id, "approval")
+    app_client.post(
+        f"/api/workflows/runs/{second_id}/approve",
+        json={"title": "The Last Light Returns", "logline": "A new idea."},
+    )
+
+    changed_overview = app_client.get("/api/workflows/bible").json()
+    assert changed_overview["concept_changed"] is True
+    assert changed_overview["concept"]["title"] == "The Last Light Returns"
+    # The old bible is still the approved one until a rerun is approved.
+    assert changed_overview["bible"]["title"] == "The Last Light"
+
+    prompts_before = len(fake_model.prompts)
+    rerun = app_client.post(
+        "/api/workflows/bible/start", json={"note": "Use the new concept only."}
+    )
+    assert rerun.status_code == 201, rerun.text
+    run_id = rerun.json()["run_id"]
+    assert rerun.json()["concept_id"]
+    waiting_at(app_client, run_id, "scenario")
+    scenario_text = fake_model.prompts[prompts_before][-1]["content"]
+    assert "Version 2" in scenario_text
+    assert "Use the new concept only." in scenario_text
+
+    app_client.post(f"/api/workflows/runs/{run_id}/continue-bible", json={})
+    waiting_at(app_client, run_id, "approval")
+    approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    final = app_client.get("/api/workflows/bible").json()
+    assert final["bible"]["title"] == "The Last Light Returns"
+    assert final["concept_changed"] is False
+
+
 def approve_bible(client: TestClient) -> dict:
     approve_concept(client)
     run = start_bible(client)
@@ -856,6 +909,58 @@ def test_plot_revise_rewrites_every_step(
     assert ready["revisions"] == ["Give Mara a second turn."]
     assert len(fake_model.prompts) > prompts_before
     assert app_client.get("/api/workflows/plot").json()["plot"] is None
+
+
+def test_plot_rerun_uses_the_newest_approved_bible(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_bible(app_client)
+    first_run = start_plot(app_client)
+    first_ready = waiting_at(app_client, first_run["run_id"], "approval")
+    app_client.post(
+        f"/api/workflows/runs/{first_run['run_id']}/approve", json={}
+    )
+    assert first_ready["status"] == "waiting_author"
+    first_overview = app_client.get("/api/workflows/plot").json()
+    first_bible_id = first_overview["bible"]["bible_id"]
+    assert first_overview["bible_changed"] is False
+    assert first_overview["plot"]["bible_id"] == first_bible_id
+
+    # Rerun the Story Bible with the same concept, then approve the new bible.
+    rerun_bible = start_bible(app_client)
+    waiting_at(app_client, rerun_bible["run_id"], "scenario")
+    app_client.post(
+        f"/api/workflows/runs/{rerun_bible['run_id']}/continue-bible", json={}
+    )
+    waiting_at(app_client, rerun_bible["run_id"], "approval")
+    app_client.post(
+        f"/api/workflows/runs/{rerun_bible['run_id']}/approve", json={}
+    )
+    changed = app_client.get("/api/workflows/plot").json()
+    assert changed["bible_changed"] is True
+    old_plan_id = changed["plot"]["plan_id"]
+
+    prompts_before = len(fake_model.prompts)
+    rerun_plot = app_client.post(
+        "/api/workflows/plot/start", json={"note": "Keep the same ending."}
+    )
+    assert rerun_plot.status_code == 201, rerun_plot.text
+    plot_run_id = rerun_plot.json()["run_id"]
+    ready = waiting_at(app_client, plot_run_id, "approval")
+    master_text = fake_model.prompts[prompts_before][-1]["content"]
+    assert "Keep the same ending." in master_text
+    # The previous plan stays approved until the rerun is approved.
+    assert app_client.get("/api/workflows/plot").json()["plot"]["plan_id"] == old_plan_id
+    approved = app_client.post(
+        f"/api/workflows/runs/{plot_run_id}/approve", json={}
+    )
+    assert approved.status_code == 200, approved.text
+    final = app_client.get("/api/workflows/plot").json()
+    assert final["plot"]["plan_id"] != old_plan_id
+    assert final["bible"]["bible_id"] != first_bible_id
+    assert final["plot"]["bible_id"] == final["bible"]["bible_id"]
+    assert final["bible_changed"] is False
+    assert ready["workflow_type"] == "plot_architecture"
 
 
 def approve_plot(client: TestClient) -> dict:

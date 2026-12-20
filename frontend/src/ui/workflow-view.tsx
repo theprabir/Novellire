@@ -79,15 +79,19 @@ function conceptFields(markdown: string): { title: string; logline: string } {
 
 function StartForm({
   busy,
+  initial,
+  rerun,
   onStart,
 }: {
   busy: boolean;
+  initial?: { idea: string; genre: string; tone: string; notes: string };
+  rerun: boolean;
   onStart: (input: { idea: string; genre: string; tone: string; notes: string }) => void;
 }) {
-  const [idea, setIdea] = useState("");
-  const [genre, setGenre] = useState("");
-  const [tone, setTone] = useState("");
-  const [notes, setNotes] = useState("");
+  const [idea, setIdea] = useState(initial?.idea ?? "");
+  const [genre, setGenre] = useState(initial?.genre ?? "");
+  const [tone, setTone] = useState(initial?.tone ?? "");
+  const [notes, setNotes] = useState(initial?.notes ?? "");
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -160,12 +164,13 @@ function StartForm({
       </div>
       <div className="panel__actions">
         <button type="submit" className="button button--primary" disabled={busy || !idea.trim()}>
-          {busy ? "Starting…" : "Start development"}
+          {busy ? "Starting…" : rerun ? "Start the rerun" : "Start development"}
         </button>
       </div>
       <p className="muted">
-        Each step is saved in this novel. If you close the window, you can continue where the run
-        stopped.
+        {rerun
+          ? "The idea is filled from the last run. Edit anything you want to change. The approved concept stays in the novel until you approve the new one."
+          : "Each step is saved in this novel. If you close the window, you can continue where the run stopped."}
       </p>
     </form>
   );
@@ -389,12 +394,23 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
 
         {showStart ? (
           <Panel
-            title="From an idea to a story concept"
+            title={run ? "Rerun creative development" : "From an idea to a story concept"}
             description="Four directions, one concept, an independent critique and a validation. You choose the direction; you approve the concept."
             className="panel--wide"
           >
             <StartForm
               busy={workflow.busy}
+              rerun={run !== null}
+              initial={
+                run
+                  ? {
+                      idea: run.idea,
+                      genre: run.genre ?? "",
+                      tone: run.tone ?? "",
+                      notes: run.notes ?? "",
+                    }
+                  : undefined
+              }
               onStart={(input) => {
                 void workflow.start(input).then(() => setStarting(false));
               }}
@@ -421,7 +437,7 @@ export function WorkflowView({ projectId, projectName }: WorkflowViewProps) {
                 onClick={() => setStarting(true)}
                 disabled={working || workflow.busy}
               >
-                Start a new run
+                Rerun with changes
               </button>
             </div>
 

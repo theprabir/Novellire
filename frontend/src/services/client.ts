@@ -1044,6 +1044,7 @@ export interface BibleOverview {
   run: WorkflowRun | null;
   concept: StoryConcept | null;
   bible: StoryBible | null;
+  concept_changed?: boolean;
 }
 
 export interface ResearchOverview {
@@ -1061,8 +1062,8 @@ export function fetchResearch(): Promise<ResearchOverview> {
   return request<ResearchOverview>("/workflows/research");
 }
 
-export function startBibleWorkflow(): Promise<WorkflowRun> {
-  return request<WorkflowRun>("/workflows/bible/start", { method: "POST", body: {} });
+export function startBibleWorkflow(note = ""): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/bible/start", { method: "POST", body: { note } });
 }
 
 export function continueBible(runId: string, note: string): Promise<WorkflowRun> {
@@ -1114,14 +1115,15 @@ export interface PlotOverview {
   run: WorkflowRun | null;
   bible: StoryBible | null;
   plot: PlotPlan | null;
+  bible_changed?: boolean;
 }
 
 export function fetchPlotWorkflow(): Promise<PlotOverview> {
   return request<PlotOverview>("/workflows/plot");
 }
 
-export function startPlotWorkflow(): Promise<WorkflowRun> {
-  return request<WorkflowRun>("/workflows/plot/start", { method: "POST", body: {} });
+export function startPlotWorkflow(note = ""): Promise<WorkflowRun> {
+  return request<WorkflowRun>("/workflows/plot/start", { method: "POST", body: { note } });
 }
 
 // -- chapter production workflow ---------------------------------------------

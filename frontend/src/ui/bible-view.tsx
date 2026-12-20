@@ -9,7 +9,7 @@
 import { useState, type FormEvent } from "react";
 
 import { useBibleWorkflow } from "../hooks/use-workflow.ts";
-import type { ResearchNote, ResearchSource, StoryBible, WorkflowRun } from "../services/client.ts";
+import type { ResearchNote, ResearchSource, StoryConcept, StoryBible, WorkflowRun } from "../services/client.ts";
 import { formatDateTime } from "./format.ts";
 import { MarkdownText } from "./markdown.tsx";
 import { Panel } from "./panel.tsx";
@@ -414,12 +414,99 @@ function ApprovedBible({
   );
 }
 
+function BibleRerunPanel({
+  concept,
+  conceptChanged,
+  firstTime,
+  busy,
+  onStart,
+}: {
+  concept: StoryConcept | null;
+  conceptChanged: boolean;
+  firstTime: boolean;
+  busy: boolean;
+  onStart: (note: string) => void;
+}) {
+  const [note, setNote] = useState("");
+
+  return (
+    <Panel
+      title={firstTime ? "Research, then the Story Bible" : "Rerun Research and Story Bible"}
+      description={
+        firstTime
+          ? "From the approved concept, Novellire plans the research, pauses for your sources and notes, then builds the Story Bible. You approve it before anything is saved as canon."
+          : "A rerun starts from the newest approved story concept. Add a note for what should change, then rerun the phase. The approved Story Bible stays in the novel until you approve the new one."
+      }
+      className="panel--wide"
+    >
+      {concept ? (
+        <>
+          <p>
+            Approved concept: <strong>{concept.title}</strong>
+            {concept.logline ? ` — ${concept.logline}` : ""}
+          </p>
+          {conceptChanged ? (
+            <p className="notice notice--warning" role="alert">
+              Creative development has a newer approved concept. This rerun will build the Story Bible
+              from that new concept.
+            </p>
+          ) : null}
+          <div className="field">
+            <label className="field__label" htmlFor="bible-rerun-note">
+              What should change? (optional)
+            </label>
+            <textarea
+              id="bible-rerun-note"
+              className="input"
+              rows={2}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              maxLength={2000}
+              placeholder="Use the new lead character name and keep the same city."
+            />
+            <p className="field__hint">
+              To change the story idea itself, rerun Creative development first. This phase then takes
+              its newest approved concept.
+            </p>
+          </div>
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="button button--primary"
+              onClick={() => onStart(note.trim())}
+              disabled={busy}
+            >
+              {busy
+                ? "Starting…"
+                : firstTime
+                  ? "Start research and Story Bible"
+                  : "Rerun Research and Story Bible"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">
+          Approve a concept in Creative development first. The bible starts from that concept.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
 export function BibleView({ projectId, projectName }: { projectId: string; projectName: string }) {
   const workflow = useBibleWorkflow(projectId);
   const run = workflow.overview?.run ?? null;
   const concept = workflow.overview?.concept ?? null;
   const bible = workflow.overview?.bible ?? null;
+  const conceptChanged = workflow.overview?.concept_changed ?? false;
   const waiting = run?.status === "waiting_author" ? run.current_step : null;
+  const working = run !== null && (run.status === "running" || run.active);
+  const canRerun =
+    concept !== null &&
+    !working &&
+    (run === null
+      ? bible !== null
+      : run.status === "completed" || run.status === "failed" || run.status === "cancelled");
   // The open run shows its new overview as a step panel. Hide the previous
   // bible's overview only when it is the same text, so no text is repeated.
   // The rest of the previously approved bible stays visible.
@@ -450,35 +537,13 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
         ) : null}
 
         {!run && !bible ? (
-          <Panel
-            title="Research, then the Story Bible"
-            description="From the approved concept, Novellire plans the research, pauses for your sources and notes, then builds the Story Bible. You approve it before anything is saved as canon."
-            className="panel--wide"
-          >
-            {concept ? (
-              <>
-                <p>
-                  Approved concept: <strong>{concept.title}</strong>
-                  {concept.logline ? ` — ${concept.logline}` : ""}
-                </p>
-                <div className="panel__actions">
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={() => void workflow.start()}
-                    disabled={workflow.busy}
-                  >
-                    {workflow.busy ? "Starting…" : "Start research and Story Bible"}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className="muted">
-                Approve a concept in Creative development first. The bible starts from that
-                concept.
-              </p>
-            )}
-          </Panel>
+          <BibleRerunPanel
+            concept={concept}
+            conceptChanged={conceptChanged}
+            firstTime
+            busy={workflow.busy}
+            onStart={(note) => void workflow.start(note)}
+          />
         ) : null}
 
         {run ? (
@@ -488,20 +553,7 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
               busy={workflow.busy}
               onRetry={() => void workflow.retry()}
               onCancel={() => void workflow.cancel()}
-            >
-              {run.status === "completed" ? (
-                <div className="panel__actions">
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => void workflow.start()}
-                    disabled={workflow.busy}
-                  >
-                    Start again
-                  </button>
-                </div>
-              ) : null}
-            </RunPanel>
+            />
 
             <RevisionsPanel
               run={run}
@@ -548,27 +600,18 @@ export function BibleView({ projectId, projectName }: { projectId: string; proje
           </>
         ) : null}
 
-        {bible ? (
-          <ApprovedBible bible={bible} showOverview={showPreviousOverview} />
+        {canRerun ? (
+          <BibleRerunPanel
+            concept={concept}
+            conceptChanged={conceptChanged}
+            firstTime={false}
+            busy={workflow.busy}
+            onStart={(note) => void workflow.start(note)}
+          />
         ) : null}
 
-        {!run && bible ? (
-          <Panel title="Run a new bible" className="panel--wide">
-            <p className="muted">
-              The approved bible above is saved. Starting again plans new research from the
-              approved concept.
-            </p>
-            <div className="panel__actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => void workflow.start()}
-                disabled={workflow.busy}
-              >
-                Start again
-              </button>
-            </div>
-          </Panel>
+        {bible ? (
+          <ApprovedBible bible={bible} showOverview={showPreviousOverview} />
         ) : null}
       </div>
     </section>
