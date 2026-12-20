@@ -85,6 +85,7 @@ class FakeModel:
         self.trim_calls = 0
         self.repair_calls = 0
         self.draft_prefix = ""
+        self.memory_event_title = "The diary is found"
 
     async def stream(
         self,
@@ -327,7 +328,7 @@ class FakeModel:
                 "Fact: The diary describes murders.\n\n"
                 "## Knowledge: Reader\nType: knows\n"
                 "Fact: Mara found a diary that says a murder will come.\n\n"
-                "## Event: The diary is found\nDate: Year 1, spring\n"
+                f"## Event: {self.memory_event_title}\nDate: Year 1, spring\n"
                 "Duration: One night\nLocation: Lamp room\n"
                 "Characters: Mara Ellison; Tomas Reed (ferryman, asleep)\n"
                 "Description: Mara finds the diary in the lamp room.\n\n"
@@ -1134,6 +1135,31 @@ def test_editorial_run_audits_repairs_and_approves(
     assert "finds the diary wet" in (base / "approved.md").read_text(encoding="utf-8")
     # Editorial approval must not erase the outline saved by chapter production.
     assert "Scene 1" in (base / "outline.md").read_text(encoding="utf-8")
+
+
+def test_editorial_reapproval_updates_chapter_event_without_a_duplicate(
+    app_client: TestClient, configured: AppSettings, fake_model: FakeModel
+) -> None:
+    approve_chapter_one(app_client)
+    before = app_client.get("/api/workflows/memory").json()["events"]
+    assert len(before) == 1
+    first_event_id = before[0]["event_id"]
+
+    response = app_client.post(
+        "/api/workflows/editorial/start", json={"chapter_number": 1}
+    )
+    run_id = response.json()["run_id"]
+    waiting_at(app_client, run_id, "approval")
+    fake_model.memory_event_title = "The diary is opened at dawn"
+    approved = app_client.post(f"/api/workflows/runs/{run_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    wait_for(app_client, run_id, lambda item: item["status"] == "completed")
+
+    events = app_client.get("/api/workflows/memory").json()["events"]
+    chapter_events = [row for row in events if row["source_chapter"] == 1]
+    assert len(chapter_events) == 1
+    assert chapter_events[0]["event_id"] == first_event_id
+    assert chapter_events[0]["title"] == "The diary is opened at dawn"
 
 
 def test_editorial_can_be_revised_at_approval(

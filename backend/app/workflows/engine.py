@@ -2801,37 +2801,68 @@ def _record_memory(
             ))
         counts["knowledge"] += 1
 
+    event_payloads: list[tuple[str, dict[str, object]]] = []
     for item in parsed.get("events", []):
         title = str(item.get("name") or "").strip()
         if not title:
             continue
         people = checks.split_names(str(item.get("characters") or ""))
-        values = {
-            "story_date": (str(item.get("date") or "").strip()[:100] or None),
-            "duration": (str(item.get("duration") or "").strip()[:50] or None),
-            "location": (str(item.get("location") or "").strip()[:200] or None),
-            "characters": _json(people),
-            "description": _field(item, "description", "_body") or None,
-        }
-        event = session.scalars(
-            select(StoryEvent).where(
-                StoryEvent.project_id == project_id,
-                StoryEvent.title == title[:200],
-                StoryEvent.source_chapter == number,
-            )
-        ).first()
+        event_payloads.append((
+            title[:200],
+            {
+                "story_date": (str(item.get("date") or "").strip()[:100] or None),
+                "duration": (str(item.get("duration") or "").strip()[:50] or None),
+                "location": (str(item.get("location") or "").strip()[:200] or None),
+                "characters": _json(people),
+                "description": _field(item, "description", "_body") or None,
+            },
+        ))
+    # A chapter's events are rewritten as one set on each approval. Reuse
+    # existing rows by title first, then by old order, and remove leftovers so
+    # re-approval does not keep stale events or create duplicates.
+    existing_events = list(session.scalars(
+        select(StoryEvent)
+        .where(StoryEvent.project_id == project_id)
+        .where(StoryEvent.source_chapter == number)
+        .order_by(StoryEvent.created_at, StoryEvent.event_id)
+    ).all())
+    matched_events: dict[int, StoryEvent] = {}
+    used_event_ids: set[str] = set()
+    for index, (title, _values) in enumerate(event_payloads):
+        for row in existing_events:
+            if row.event_id in used_event_ids:
+                continue
+            if row.title == title:
+                matched_events[index] = row
+                used_event_ids.add(row.event_id)
+                break
+    remaining_events = [
+        row for row in existing_events if row.event_id not in used_event_ids
+    ]
+    for index, _payload in enumerate(event_payloads):
+        if index in matched_events or not remaining_events:
+            continue
+        row = remaining_events.pop(0)
+        matched_events[index] = row
+        used_event_ids.add(row.event_id)
+    for index, (title, values) in enumerate(event_payloads):
+        event = matched_events.get(index)
         if event is None:
             event = StoryEvent(
-                project_id=project_id, title=title[:200],
+                project_id=project_id, title=title,
                 source_chapter=number, **values,
             )
         else:
+            event.title = title
             for key, value in values.items():
                 setattr(event, key, value)
             event.version += 1
             event.updated_at = _now()
         session.add(event)
         counts["events"] += 1
+    for row in existing_events:
+        if row.event_id not in used_event_ids:
+            session.delete(row)
 
     for item in parsed.get("threads", []):
         title = str(item.get("name") or "").strip()
