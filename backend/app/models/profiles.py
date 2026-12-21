@@ -826,7 +826,7 @@ def update_profile(
     api_key: str | None = None,
     charges_money: bool | None = None,
     temperature: float | None = None,
-    max_output_tokens: int | None | _Unset = UNSET,
+    max_output_tokens: int | _Unset | None = UNSET,
 ) -> tuple[Registry, Profile]:
     """Change one connection.
 
@@ -868,7 +868,7 @@ def update_profile(
         ),
         max_output_tokens=(
             current.max_output_tokens
-            if max_output_tokens is UNSET
+            if not isinstance(max_output_tokens, (int, type(None)))
             else _clean_max_output(max_output_tokens)
         ),
         imported_models=entries,

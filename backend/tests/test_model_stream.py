@@ -27,7 +27,7 @@ class _FakeStream:
     async def aread(self) -> bytes:
         return b""
 
-    async def __aenter__(self) -> "_FakeStream":
+    async def __aenter__(self) -> _FakeStream:
         return self
 
     async def __aexit__(self, *_args: object) -> bool:
@@ -43,7 +43,7 @@ def install_stream(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> None:
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-        async def __aenter__(self) -> "_FakeClient":
+        async def __aenter__(self) -> _FakeClient:
             return self
 
         async def __aexit__(self, *_args: object) -> bool:

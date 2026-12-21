@@ -107,12 +107,11 @@ A phase is only complete when all of these pass and the application has been sta
 
 ## Versioning
 
-Novellire uses `0.<phase>.<patch>`:
+Novellire uses `1.<phase>.<patch>`:
 
 - `<phase>` — the number of the completed development phase (1 = Foundation, …). It advances only
   when that phase's acceptance criteria are met.
 - `<patch>` — small changes inside that phase.
-- The leading `0` becomes `1` once Novellire is production-ready.
 
 A version bump touches all of these together: `backend/app/__init__.py`, `backend/pyproject.toml`,
 `frontend/package.json` (and therefore `package-lock.json`), plus a new titled entry at the top of

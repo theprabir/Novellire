@@ -345,10 +345,12 @@ def chapter_length_plan(
     result_parts: list[dict[str, int | None]] = []
     for index in range(count):
         target = max(1, round(desired[index] * PROMPT_CUSHION))
-        if ceilings[index] is not None:
-            target = min(target, ceilings[index])
-        if floors[index] is not None:
-            target = max(target, floors[index])
+        item_ceiling = ceilings[index]
+        if item_ceiling is not None:
+            target = min(target, item_ceiling)
+        item_floor = floors[index]
+        if item_floor is not None:
+            target = max(target, item_floor)
         result_parts.append({
             "desired": desired[index],
             "target": target,

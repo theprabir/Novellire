@@ -29,6 +29,7 @@ from app.api.schemas import (
 )
 from app.core.config import AppSettings
 from app.models import client, presets, profiles, roles, usage
+from app.models.profiles import UNSET
 
 router = APIRouter(tags=["models"])
 
@@ -226,17 +227,21 @@ def change_provider(
 ) -> ModelSettingsResponse:
     """Change the name, address, model, key or charge flag of one connection."""
 
-    update: dict[str, object] = {
-        "name": payload.name,
-        "base_url": payload.base_url,
-        "model": payload.model,
-        "api_key": payload.api_key,
-        "charges_money": payload.charges_money,
-        "temperature": payload.temperature,
-    }
-    if "max_output_tokens" in payload.model_fields_set:
-        update["max_output_tokens"] = payload.max_output_tokens
-    profiles.update_profile(settings.data_dir, provider_id, **update)
+    profiles.update_profile(
+        settings.data_dir,
+        provider_id,
+        name=payload.name,
+        base_url=payload.base_url,
+        model=payload.model,
+        api_key=payload.api_key,
+        charges_money=payload.charges_money,
+        temperature=payload.temperature,
+        max_output_tokens=(
+            payload.max_output_tokens
+            if "max_output_tokens" in payload.model_fields_set
+            else UNSET
+        ),
+    )
     return _screen(settings)
 
 

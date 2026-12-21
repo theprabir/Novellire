@@ -7,7 +7,7 @@ separate so the public API can evolve independently of storage details.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -612,10 +612,10 @@ class StoryBibleSummary(BaseModel):
     title: str
     overview: str
     research_dossier: str
-    characters: list[dict] = Field(default_factory=list)
-    world: dict = Field(default_factory=dict)
-    relationships: list[dict] = Field(default_factory=list)
-    timeline: list[dict] = Field(default_factory=list)
+    characters: list[dict[str, Any]] = Field(default_factory=list)
+    world: dict[str, Any] = Field(default_factory=dict)
+    relationships: list[dict[str, Any]] = Field(default_factory=list)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
     concept_id: str | None = None
     status: str
     version: int
@@ -683,10 +683,10 @@ class PlotPlanSummary(BaseModel):
     title: str
     master_plot: str
     mystery: str
-    timeline: list[dict] = Field(default_factory=list)
-    arcs: list[dict] = Field(default_factory=list)
-    chapters: list[dict] = Field(default_factory=list)
-    clues: list[dict] = Field(default_factory=list)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
+    arcs: list[dict[str, Any]] = Field(default_factory=list)
+    chapters: list[dict[str, Any]] = Field(default_factory=list)
+    clues: list[dict[str, Any]] = Field(default_factory=list)
     validation: str = ""
     bible_id: str | None = None
     status: str

@@ -1,8 +1,11 @@
-![Novellire banner placeholder](docs/assets/banner.png)
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Novellire banner placeholder" width="150" />
+</p>
+
 
 <div align="center">
 
-# Novellire
+# 𝐍𝐨𝐯𝐞𝐥𝐥𝐢𝐫𝐞
 
 Local-first, AI-assisted novel-writing studio.
 
@@ -72,11 +75,14 @@ Novellire is for novel writers who want a private, local-first tool. It is also 
 
 ## Screenshots / Preview
 
-Replace the placeholders below with real screenshots.
+##### Chat Interface:
+![Chat interface placeholder](docs/assets/chat-interface.png)
 
-![Chat interface placeholder](docs/assets/chat-interface-placeholder.png)
+##### Creative Development:
+![Chat interface placeholder](docs/assets/creative-development.png)
 
-![Models and Providers placeholder](docs/assets/models-and-providers-placeholder.png)
+##### Models & Providers:
+![Models and Providers placeholder](docs/assets/models-and-providers.png)
 
 ## How Novellire Works
 
@@ -95,28 +101,20 @@ Replace the placeholders below with real screenshots.
 
 ## Installation
 
-### Backend
+### For writers
+
+The packaged Windows installer installs the application, the runtime, and the `novellire` command.
+You do not need Python or Node.js. See the [installation guide](docs/installation.md).
 
 ```powershell
-cd backend
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m pip install httpx sqlmodel
-.venv\Scripts\python.exe -m pip install -e .
+irm https://novellire.pages.dev/install.ps1 | iex
 ```
 
-The backend install also creates the `novellire` command.
-
-### Frontend
-
-```powershell
-cd frontend
-npm install
-```
+The installer is served at that address. The package is pulled from the GitHub release.
 
 ## Running Novellire
 
-After installing the backend and frontend, open a terminal in a novel folder and run:
+After installing Novellire, open a terminal in a novel folder and run:
 
 ```powershell
 novellire
@@ -133,7 +131,11 @@ novellire --port 8765
 novellire --no-browser
 novellire stop
 novellire status
+novellire update
+novellire uninstall
 ```
+
+Run `novellire uninstall` to remove Novellire. Run `novellire update` to update to the latest release.
 
 For development without the launcher, run the backend with `python -m app` from `backend`, and run the frontend with `npm run dev` from `frontend`.
 
@@ -203,6 +205,12 @@ The backend reads settings from environment variables or from a `.env` file in t
 | `NOVELLIRE_API_TARGET` | `http://127.0.0.1:8000` | Backend URL used by the Vite dev server to proxy `/api`. |
 
 ## Development Guide
+
+### Cloning Repo
+```powershell
+git clone https://github.com/theprabir/Novellire.git
+cd Novellire
+```
 
 ### Backend setup
 

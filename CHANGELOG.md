@@ -12,20 +12,39 @@ Novellire is built in 13 development phases. The version number reflects them di
 
 | Part | Meaning |
 | --- | --- |
-| `0.x.y` | Pre-release development. `0` stays until Novellire is production-ready. |
-| `x` | **Development phase.** The middle number advances once per completed phase (`0.1.0` = Phase 1, `0.2.0` = Phase 2, …). |
-| `y` | **Minor changes within the current phase.** Small, self-contained improvements and fixes that do not complete a phase (`0.1.1`, `0.1.2`, …). |
-| `1.x.y` | Production-ready release. The leading number becomes `1` once the product is finished and distributed. |
+| `1.x.y` | Production-ready version. The leading number is `1`. |
+| `x` | **Development phase.** The middle number advances once per completed phase (`1.1.0` = Phase 1, `1.2.0` = Phase 2, …). |
+| `y` | **Minor changes within the current phase.** Small, self-contained improvements and fixes that do not complete a phase (`1.1.1`, `1.1.2`, …). |
 
 Rules:
 
-- A phase is released as `0.<phase>.0` and is published only when that phase's acceptance criteria
+- A phase is released as `1.<phase>.0` and is published only when that phase's acceptance criteria
   are met and every quality gate passes.
-- A patch release (`0.<phase>.<n>`) is published for small changes inside an already released phase.
+- A patch release (`1.<phase>.<n>`) is published for small changes inside an already released phase.
 - Every version, patch or phase, gets a title that says what the version improves — long enough to be
   clear, short enough to scan.
 
 ---
+
+## [1.0.0] — First production release with installers
+
+This is the first production release. The backend passes strict MyPy and Ruff, the backend test suite passes, the version files report 1.0.0, and the Windows installer is simplified: a user-level install without admin rights, the `novellire` command added to the user PATH, and update and uninstall scripts. The CLI also has `novellire uninstall` and `novellire update` commands.
+
+### Changed — Quality and release
+
+- Strict MyPy (the backend quality gate) passes with no issues in 61 source files.
+- Ruff passes with no findings.
+- Backend tests: 266 passed, 1 skipped.
+- Version bumped to 1.0.0 in the backend version files, the frontend package files, the installer and the docs.
+
+### Added — Installer and distribution
+
+- The Windows installer installs the app and runtime in a user folder, adds the `novellire` command to the user PATH, creates a Start Menu shortcut, and ships update and uninstall scripts. The CLI also adds the `novellire uninstall` and `novellire update` commands.
+- The install command is `https://novellire.pages.dev/install.ps1`; the package is pulled from the GitHub release.
+
+### Not yet available
+
+- macOS and Linux installers.
 
 ## [0.12.2] — Reliable workflows, length plans and foldable step panels
 

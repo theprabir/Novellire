@@ -33,12 +33,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import status
-from sqlmodel import Session, select
+from sqlalchemy.orm import Session
+from sqlmodel import col, select
 
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
@@ -346,7 +348,7 @@ def _steps(root: Path, run_id: str) -> list[WorkflowStep]:
         rows = session.scalars(
             select(WorkflowStep)
             .where(WorkflowStep.run_id == run_id)
-            .order_by(WorkflowStep.created_at)
+            .order_by(col(WorkflowStep.created_at))
         ).all()
         for row in rows:
             session.expunge(row)
@@ -602,7 +604,7 @@ def _research_sources(root: Path) -> list[dict[str, Any]]:
         rows = session.scalars(
             select(ResearchSource)
             .where(ResearchSource.project_id == _project_id(root))
-            .order_by(ResearchSource.created_at)
+            .order_by(col(ResearchSource.created_at))
         ).all()
         return [_source_dict(row) for row in rows]
 
@@ -612,7 +614,7 @@ def _research_notes(root: Path) -> list[dict[str, Any]]:
         rows = session.scalars(
             select(ResearchNote)
             .where(ResearchNote.project_id == _project_id(root))
-            .order_by(ResearchNote.created_at)
+            .order_by(col(ResearchNote.created_at))
         ).all()
         return [_note_dict(row) for row in rows]
 
@@ -629,7 +631,7 @@ def latest_typed(root: Path, workflow_type: str) -> dict[str, Any] | None:
             select(WorkflowRun)
             .where(WorkflowRun.project_id == _project_id(root))
             .where(WorkflowRun.workflow_type == workflow_type)
-            .order_by(WorkflowRun.started_at.desc())
+            .order_by(col(WorkflowRun.started_at).desc())
         ).first()
         if run is None:
             return None
@@ -847,7 +849,7 @@ def _parse_plot_sections(
             "description": fields.get("description") or fields.get("_body", ""),
         })
 
-    clues: list[dict[str, str]] = []
+    clues: list[dict[str, Any]] = []
     for name, fields in _split_sections(_text(steps, "mystery"), "Clue"):
         if not name.strip():
             continue
@@ -1053,6 +1055,9 @@ async def _ask_step(
                 "model in Settings."
             )
         return text
+    raise NovellireError(
+        "The model could not finish this step. Try again, or choose another model in Settings."
+    )
 
 
 def _recheck_is_ready(text: str) -> bool:
@@ -1358,20 +1363,20 @@ async def _run_chapter_draft(
             })
         if repaired and repaired.lower() != draft.lower():
             repaired_words = checks.prose_word_count(repaired)
-            floor = minimum if isinstance(minimum, int) and minimum > 0 else None
-            ceiling = maximum if isinstance(maximum, int) and maximum > 0 else None
+            repair_floor = minimum if isinstance(minimum, int) and minimum > 0 else None
+            repair_ceiling = maximum if isinstance(maximum, int) and maximum > 0 else None
             repaired_in_range = (
-                (floor is None or repaired_words >= floor)
-                and (ceiling is None or repaired_words <= ceiling)
+                (repair_floor is None or repaired_words >= repair_floor)
+                and (repair_ceiling is None or repaired_words <= repair_ceiling)
             )
             acceptable = False
             if repaired_words > 0:
-                if floor is not None and words < floor:
+                if repair_floor is not None and words < repair_floor:
                     # Do not let a repair call shorten a short draft.
                     acceptable = repaired_words >= words
-                elif ceiling is not None and words > ceiling:
+                elif repair_ceiling is not None and words > repair_ceiling:
                     acceptable = (
-                        repaired_words >= (floor or 0) and repaired_words <= words
+                        repaired_words >= (repair_floor or 0) and repaired_words <= words
                     )
                 else:
                     acceptable = repaired_in_range
@@ -1682,8 +1687,8 @@ def continue_bible(
 
 def _parse_bible_sections(
     steps: list[WorkflowStep],
-) -> tuple[list[dict[str, str]], dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
-    characters: list[dict[str, str]] = []
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    characters: list[dict[str, Any]] = []
     for name, fields in _split_sections(_text(steps, "characters"), "Character"):
         characters.append({
             "name": name[:100],
@@ -1908,11 +1913,11 @@ def _approve_bible(root: Path, run_id: str) -> dict[str, Any]:
             stored.error = None
             session.add(stored)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
 
     _write_bible_files(root, title, overview=overview, dossier=dossier,
                        characters=characters, world=world,
@@ -2154,11 +2159,11 @@ def _approve_plot(root: Path, run_id: str) -> dict[str, Any]:
             stored.error = None
             session.add(stored)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
     _write_plot_files(
         root, title, master_plot=master_plot, mystery=mystery,
         points=points, clues=clues, timeline=timeline, arcs=arcs,
@@ -2377,7 +2382,7 @@ def approved_chapters(root: Path) -> list[dict[str, Any]]:
         rows = session.scalars(
             select(Chapter)
             .where(Chapter.project_id == _project_id(root))
-            .order_by(Chapter.chapter_number)
+            .order_by(col(Chapter.chapter_number))
         ).all()
         result: list[dict[str, Any]] = []
         for row in rows:
@@ -2385,7 +2390,7 @@ def approved_chapters(root: Path) -> list[dict[str, Any]]:
             drafts = session.scalars(
                 select(ChapterDraft)
                 .where(ChapterDraft.chapter_id == row.chapter_id)
-                .order_by(ChapterDraft.version)
+                .order_by(col(ChapterDraft.version))
             ).all()
             for draft in drafts:
                 session.expunge(draft)
@@ -2468,7 +2473,7 @@ def _chapter_context(
             .where(Chapter.project_id == _project_id(root))
             .where(Chapter.chapter_number < chapter_number)
             .where(Chapter.is_approved == True)  # noqa: E712
-            .order_by(Chapter.chapter_number)
+            .order_by(col(Chapter.chapter_number))
         ).all()
         entries = session.scalars(
             select(TimelineEntry)
@@ -2561,9 +2566,10 @@ def _clue_effective_status(row: Clue, approved_upto: int) -> str:
     """A planned future resolution is not a written payoff."""
 
     status = row.resolution_status or "active"
-    if status == "resolved":
-        if row.resolved_chapter is None or row.resolved_chapter > approved_upto:
-            return "active"
+    if status == "resolved" and (
+        row.resolved_chapter is None or row.resolved_chapter > approved_upto
+    ):
+        return "active"
     return status
 
 
@@ -2575,7 +2581,7 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         select(ChapterSummary)
         .where(ChapterSummary.project_id == project_id)
         .where(ChapterSummary.chapter_number < before)
-        .order_by(ChapterSummary.chapter_number)
+        .order_by(col(ChapterSummary.chapter_number))
     ).all()
     if summaries:
         lines.append("Chapter summaries:")
@@ -2588,10 +2594,10 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
             .where(StoryFact.project_id == project_id)
             .where(StoryFact.is_approved == True)  # noqa: E712
             .where(
-                (StoryFact.source_chapter == None)  # noqa: E711
-                | (StoryFact.source_chapter < before)
+                col(StoryFact.source_chapter).is_(None)
+                | (col(StoryFact.source_chapter) < before)
             )
-            .order_by(StoryFact.source_chapter, StoryFact.created_at)
+            .order_by(col(StoryFact.source_chapter), col(StoryFact.created_at))
         ).all()
         if not _is_knowledge_fact(row)
     ][-60:]
@@ -2603,14 +2609,14 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         ]
     joined = session.execute(
         select(CharacterKnowledge, Character, StoryFact)
-        .join(Character, Character.character_id == CharacterKnowledge.character_id)
-        .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+        .join(Character, col(Character.character_id) == col(CharacterKnowledge.character_id))
+        .join(StoryFact, col(StoryFact.fact_id) == col(CharacterKnowledge.fact_id))
         .where(CharacterKnowledge.project_id == project_id)
         .where(
-            (CharacterKnowledge.learned_chapter == None)  # noqa: E711
-            | (CharacterKnowledge.learned_chapter < before)
+            col(CharacterKnowledge.learned_chapter).is_(None)
+            | (col(CharacterKnowledge.learned_chapter) < before)
         )
-        .order_by(CharacterKnowledge.learned_chapter, CharacterKnowledge.created_at)
+        .order_by(col(CharacterKnowledge.learned_chapter), col(CharacterKnowledge.created_at))
     ).all()[-60:]
     knowledge_lines = [
         f"- {character.name} ({knowledge.knowledge_type}): {fact.subject}"
@@ -2625,10 +2631,10 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         .where(StoryEvent.project_id == project_id)
         .where(StoryEvent.is_approved == True)  # noqa: E712
         .where(
-            (StoryEvent.source_chapter == None)  # noqa: E711
-            | (StoryEvent.source_chapter < before)
+            col(StoryEvent.source_chapter).is_(None)
+            | (col(StoryEvent.source_chapter) < before)
         )
-        .order_by(StoryEvent.source_chapter, StoryEvent.created_at)
+        .order_by(col(StoryEvent.source_chapter), col(StoryEvent.created_at))
     ).all()[-60:]
     if events:
         lines.append("What has happened so far:")
@@ -2642,7 +2648,7 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
         select(UnresolvedThread)
         .where(UnresolvedThread.project_id == project_id)
         .where(UnresolvedThread.status == "open")
-        .order_by(UnresolvedThread.opened_chapter, UnresolvedThread.created_at)
+        .order_by(col(UnresolvedThread.opened_chapter), col(UnresolvedThread.created_at))
     ).all()
     if threads:
         lines.append("Questions the story has opened and not yet answered:")
@@ -2655,10 +2661,10 @@ def _memory_lines(session: Session, project_id: str, before: int) -> str:
             select(Clue)
             .where(Clue.project_id == project_id)
             .where(
-                (Clue.introduced_chapter == None)  # noqa: E711
-                | (Clue.introduced_chapter < before)
+                col(Clue.introduced_chapter).is_(None)
+                | (col(Clue.introduced_chapter) < before)
             )
-            .order_by(Clue.introduced_chapter, Clue.created_at)
+            .order_by(col(Clue.introduced_chapter), col(Clue.created_at))
         ).all()
         if _clue_effective_status(row, before - 1) == "active"
     ]
@@ -2855,7 +2861,7 @@ def _record_memory(
             ))
         counts["knowledge"] += 1
 
-    event_payloads: list[tuple[str, dict[str, object]]] = []
+    event_payloads: list[tuple[str, dict[str, Any]]] = []
     for item in parsed.get("events", []):
         title = str(item.get("name") or "").strip()
         if not title:
@@ -2878,7 +2884,7 @@ def _record_memory(
         select(StoryEvent)
         .where(StoryEvent.project_id == project_id)
         .where(StoryEvent.source_chapter == number)
-        .order_by(StoryEvent.created_at, StoryEvent.event_id)
+        .order_by(col(StoryEvent.created_at), col(StoryEvent.event_id))
     ).all())
     matched_events: dict[int, StoryEvent] = {}
     used_event_ids: set[str] = set()
@@ -2955,7 +2961,7 @@ def _record_memory(
     plan = session.scalars(
         select(PlotPlanRecord)
         .where(PlotPlanRecord.project_id == project_id)
-        .order_by(PlotPlanRecord.created_at.desc())
+        .order_by(col(PlotPlanRecord.created_at).desc())
     ).first()
     if plan is not None:
         for entry in json.loads(plan.clues_data or "[]"):
@@ -2968,12 +2974,12 @@ def _record_memory(
         if not label:
             continue
         action = str(item.get("action") or "").strip().lower()
-        description = plan_labels.get(label.lower())
+        planned_description = plan_labels.get(label.lower())
         clue = None
-        if description:
+        if planned_description:
             clue = session.scalars(
                 select(Clue).where(
-                    Clue.project_id == project_id, Clue.description == description
+                    Clue.project_id == project_id, Clue.description == planned_description
                 )
             ).first()
         if clue is None:
@@ -3140,7 +3146,7 @@ def memory_overview(root: Path) -> dict[str, Any]:
     with session_scope(root) as session:
         project_id = _project_id(root)
 
-        def rows(model, *order):
+        def rows(model: Any, *order: Any) -> Sequence[Any]:
             return session.scalars(
                 select(model)
                 .where(model.project_id == project_id)
@@ -3160,16 +3166,16 @@ def memory_overview(root: Path) -> dict[str, Any]:
                 select(StoryFact)
                 .where(StoryFact.project_id == project_id)
                 .where(StoryFact.is_approved == True)  # noqa: E712
-                .order_by(StoryFact.source_chapter, StoryFact.created_at)
+                .order_by(col(StoryFact.source_chapter), col(StoryFact.created_at))
             ).all()
             if not _is_knowledge_fact(row)
         ]
         joined = session.execute(
             select(CharacterKnowledge, Character, StoryFact)
-            .join(Character, Character.character_id == CharacterKnowledge.character_id)
-            .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+            .join(Character, col(Character.character_id) == col(CharacterKnowledge.character_id))
+            .join(StoryFact, col(StoryFact.fact_id) == col(CharacterKnowledge.fact_id))
             .where(CharacterKnowledge.project_id == project_id)
-            .order_by(CharacterKnowledge.learned_chapter)
+            .order_by(col(CharacterKnowledge.learned_chapter))
         ).all()
         knowledge = [
             {"knowledge_id": item.knowledge_id, "character": character.name,
@@ -3222,10 +3228,10 @@ def memory_overview(root: Path) -> dict[str, Any]:
         updates = [
             {"chapter_number": row.chapter_number,
              "counts": json.loads(row.counts or "{}"), "created_at": row.created_at}
-            for row in rows(MemoryUpdate, MemoryUpdate.created_at.desc())
+            for row in rows(MemoryUpdate, col(MemoryUpdate.created_at).desc())
         ]
 
-        def count(model, *conditions):
+        def count(model: Any, *conditions: Any) -> int:
             return len(session.scalars(
                 select(model).where(model.project_id == project_id, *conditions)
             ).all())
@@ -3237,7 +3243,7 @@ def memory_overview(root: Path) -> dict[str, Any]:
                 select(Chapter)
                 .where(Chapter.project_id == project_id)
                 .where(Chapter.is_approved == False)  # noqa: E712
-                .order_by(Chapter.chapter_number)
+                .order_by(col(Chapter.chapter_number))
             ).all()
             if row.draft_content or row.status in ("drafting", "reviewing")
         ]
@@ -3280,7 +3286,7 @@ def story_impact(root: Path, query: str) -> dict[str, Any]:
     with session_scope(root) as session:
         project_id = _project_id(root)
 
-        def rows(model):
+        def rows(model: Any) -> Sequence[Any]:
             return session.scalars(
                 select(model).where(model.project_id == project_id)
             ).all()
@@ -3298,8 +3304,8 @@ def story_impact(root: Path, query: str) -> dict[str, Any]:
                 ))
         joined = session.execute(
             select(CharacterKnowledge, Character, StoryFact)
-            .join(Character, Character.character_id == CharacterKnowledge.character_id)
-            .join(StoryFact, StoryFact.fact_id == CharacterKnowledge.fact_id)
+            .join(Character, col(Character.character_id) == col(CharacterKnowledge.character_id))
+            .join(StoryFact, col(StoryFact.fact_id) == col(CharacterKnowledge.fact_id))
             .where(CharacterKnowledge.project_id == project_id)
         ).all()
         for item, character, fact in joined:
@@ -3328,14 +3334,14 @@ def story_impact(root: Path, query: str) -> dict[str, Any]:
         plan = session.scalars(
             select(PlotPlanRecord)
             .where(PlotPlanRecord.project_id == project_id)
-            .order_by(PlotPlanRecord.created_at.desc())
+            .order_by(col(PlotPlanRecord.created_at).desc())
         ).first()
         if plan is not None and mentions(plan.master_plot, plan.mystery):
             found.append(hit("Plot plan", plan.title, "The approved plan mentions this"))
         bible = session.scalars(
             select(StoryBibleRecord)
             .where(StoryBibleRecord.project_id == project_id)
-            .order_by(StoryBibleRecord.created_at.desc())
+            .order_by(col(StoryBibleRecord.created_at).desc())
         ).first()
         if bible is not None and mentions(bible.overview, bible.research_dossier):
             found.append(hit("Story Bible", bible.title, "The approved bible mentions this"))
@@ -3494,7 +3500,7 @@ def _previous_approved_chapter_text(root: Path, number: int) -> str:
             .where(Chapter.project_id == _project_id(root))
             .where(Chapter.chapter_number < number)
             .where(Chapter.is_approved == True)  # noqa: E712
-            .order_by(Chapter.chapter_number.desc())
+            .order_by(col(Chapter.chapter_number).desc())
         ).first()
         return str(row.approved_content or "") if row is not None else ""
 
@@ -3541,11 +3547,11 @@ def _approve_chapter(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
         old_drafts = session.scalars(
             select(ChapterDraft)
             .where(ChapterDraft.chapter_id == chapter.chapter_id)
-            .order_by(ChapterDraft.version.desc())
+            .order_by(col(ChapterDraft.version).desc())
         ).all()
-        for old in old_drafts:
-            old.is_approved = False
-            session.add(old)
+        for draft_row in old_drafts:
+            draft_row.is_approved = False
+            session.add(draft_row)
         version = int(old_drafts[0].version) + 1 if old_drafts else 1
         session.add(ChapterDraft(
             chapter_id=chapter.chapter_id,
@@ -3565,11 +3571,11 @@ def _approve_chapter(root: Path, data_dir: Path, run_id: str) -> dict[str, Any]:
         chapter.updated_at = _now()
         session.add(chapter)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
 
     _write_chapter_files(
         root, number, outline=outline, draft=draft, version=version,
@@ -3662,7 +3668,7 @@ def editorial_audits(root: Path) -> list[dict[str, Any]]:
         rows = session.scalars(
             select(AuditReport)
             .where(AuditReport.project_id == _project_id(root))
-            .order_by(AuditReport.created_at, AuditReport.issue_id)
+            .order_by(col(AuditReport.created_at), col(AuditReport.issue_id))
         ).all()
         for row in rows:
             session.expunge(row)
@@ -3754,7 +3760,7 @@ def _novel_context(root: Path) -> str:
             select(Chapter)
             .where(Chapter.project_id == project_id)
             .where(Chapter.is_approved == True)  # noqa: E712
-            .order_by(Chapter.chapter_number)
+            .order_by(col(Chapter.chapter_number))
         ).all()
         parts.append(
             f"The novel has {len(chapters)} approved chapter(s)."
@@ -3773,7 +3779,7 @@ def _novel_context(root: Path) -> str:
         summaries = session.scalars(
             select(ChapterSummary)
             .where(ChapterSummary.project_id == project_id)
-            .order_by(ChapterSummary.chapter_number)
+            .order_by(col(ChapterSummary.chapter_number))
         ).all()
         if summaries:
             parts.append("Chapter summaries:")
@@ -3783,7 +3789,7 @@ def _novel_context(root: Path) -> str:
         threads = session.scalars(
             select(UnresolvedThread)
             .where(UnresolvedThread.project_id == project_id)
-            .order_by(UnresolvedThread.opened_chapter, UnresolvedThread.created_at)
+            .order_by(col(UnresolvedThread.opened_chapter), col(UnresolvedThread.created_at))
         ).all()
         if threads:
             parts.append("Open questions and threads:")
@@ -3798,7 +3804,7 @@ def _novel_context(root: Path) -> str:
         clues = session.scalars(
             select(Clue)
             .where(Clue.project_id == project_id)
-            .order_by(Clue.introduced_chapter, Clue.created_at)
+            .order_by(col(Clue.introduced_chapter), col(Clue.created_at))
         ).all()
         if clues:
             parts.append("Clue ledger:")
@@ -3816,7 +3822,7 @@ def _novel_context(root: Path) -> str:
             select(TimelineEntry)
             .where(TimelineEntry.project_id == project_id)
             .where(TimelineEntry.is_approved == True)  # noqa: E712
-            .order_by(TimelineEntry.related_chapter, TimelineEntry.created_at)
+            .order_by(col(TimelineEntry.related_chapter), col(TimelineEntry.created_at))
         ).all()
         if entries:
             parts.append("Approved story timeline:")
@@ -3831,7 +3837,7 @@ def _novel_context(root: Path) -> str:
             select(AuditReport)
             .where(AuditReport.project_id == project_id)
             .where(AuditReport.status == "open")
-            .order_by(AuditReport.created_at)
+            .order_by(col(AuditReport.created_at))
         ).all()
         if audits:
             parts.append("Still-open editorial findings:")
@@ -3913,11 +3919,11 @@ def _approve_publishing(root: Path, run_id: str) -> dict[str, Any]:
             stored.error = None
             session.add(stored)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
     _write_markdown(
         root / "Reports" / "whole_novel_review.md",
         f"# Whole-novel review\n\n{report}",
@@ -3985,11 +3991,11 @@ def _approve_editorial(root: Path, data_dir: Path, run_id: str) -> dict[str, Any
         old_drafts = session.scalars(
             select(ChapterDraft)
             .where(ChapterDraft.chapter_id == chapter.chapter_id)
-            .order_by(ChapterDraft.version.desc())
+            .order_by(col(ChapterDraft.version).desc())
         ).all()
-        for old in old_drafts:
-            old.is_approved = False
-            session.add(old)
+        for draft_row in old_drafts:
+            draft_row.is_approved = False
+            session.add(draft_row)
         version = int(old_drafts[0].version) + 1 if old_drafts else 1
         session.add(ChapterDraft(
             chapter_id=chapter.chapter_id,
@@ -4014,11 +4020,11 @@ def _approve_editorial(root: Path, data_dir: Path, run_id: str) -> dict[str, Any
         chapter.updated_at = _now()
         session.add(chapter)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
 
     _write_chapter_files(
         root, number, draft=final_text, version=version, audits=audits_block,
@@ -4075,11 +4081,11 @@ def approve(
             stored.error = None
             session.add(stored)
         if approval is not None:
-            row = session.get(WorkflowStep, approval.step_id)
-            if row is not None:
-                row.status = "done"
-                row.finished_at = _now()
-                session.add(row)
+            step_row = session.get(WorkflowStep, approval.step_id)
+            if step_row is not None:
+                step_row.status = "done"
+                step_row.finished_at = _now()
+                session.add(step_row)
     return run_dict(root, _require_run(root, run_id))
 
 
@@ -4166,14 +4172,15 @@ def regenerate_step(
             "It cannot be written again on its own."
         )
     reset_keys = {step_key}
-    if run.workflow_type == CHAPTER_WORKFLOW_TYPE:
-        if step_key == "chapter_outline":
-            reset_keys.add("outline_approval")
-        if step_key == "chapter_draft":
-            reset_keys.add("memory_update")
-    elif run.workflow_type == EDITORIAL_WORKFLOW_TYPE:
-        if step_key in ("repair", "repair2", "proofreading"):
-            reset_keys.add("memory_update")
+    if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step_key == "chapter_outline":
+        reset_keys.add("outline_approval")
+    elif (
+        run.workflow_type == CHAPTER_WORKFLOW_TYPE and step_key == "chapter_draft"
+    ) or (
+        run.workflow_type == EDITORIAL_WORKFLOW_TYPE
+        and step_key in ("repair", "repair2", "proofreading")
+    ):
+        reset_keys.add("memory_update")
     updated_data: str | None = None
     if run.workflow_type == CHAPTER_WORKFLOW_TYPE and step_key == "chapter_draft":
         data = _load_json(run.input_data)

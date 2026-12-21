@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -26,7 +27,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.app_files import read_json
 from app.core.exceptions import NovellireError
@@ -108,7 +109,7 @@ def _chapters(root: Path) -> list[dict[str, Any]]:
             select(Chapter)
             .where(Chapter.project_id == _project_id(root))
             .where(Chapter.is_approved == True)  # noqa: E712
-            .order_by(Chapter.chapter_number)
+            .order_by(col(Chapter.chapter_number))
         ).all()
         result: list[dict[str, Any]] = []
         for row in rows:
@@ -220,7 +221,7 @@ def _build_plain(
     return "\n".join(lines).rstrip() + "\n"
 
 
-_BUILDERS = {
+_BUILDERS: dict[str, Callable[[str, str, list[dict[str, Any]]], bytes]] = {
     "docx": _build_docx,
     "txt": lambda t, a, c: _build_plain(t, a, c, markdown=False).encode("utf-8"),
     "markdown": lambda t, a, c: _build_plain(t, a, c, markdown=True).encode("utf-8"),
@@ -310,8 +311,8 @@ def list_manuscripts(root: Path) -> list[dict[str, Any]]:
         rows = session.scalars(
             select(ExportJob)
             .where(ExportJob.project_id == _project_id(root))
-            .where(ExportJob.format.in_(list(SUPPORTED_FORMATS)))
-            .order_by(ExportJob.created_at.desc())
+            .where(col(ExportJob.format).in_(list(SUPPORTED_FORMATS)))
+            .order_by(col(ExportJob.created_at).desc())
         ).all()
         result: list[dict[str, Any]] = []
         for row in rows:

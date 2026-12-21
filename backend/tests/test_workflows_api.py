@@ -2114,10 +2114,9 @@ def test_memory_overview_hides_future_clues_and_planned_resolutions(
     fake_model: FakeModel,
     launch_folder: Path,
 ) -> None:
-    from sqlalchemy import select
-
     from app.database.models import Clue
     from app.database.session import project_id_from_root, session_scope
+    from sqlalchemy import select
 
     approve_chapter_one(app_client)
     project_id = project_id_from_root(launch_folder)

@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from app import __version__
 from app.cli.console import blank, echo, echo_error, hint
 from app.cli.launcher import LaunchOptions, instance_notes, run_forever, start
+from app.cli.uninstall import run_uninstall
+from app.cli.update import run_update
 from app.core.config import get_settings
 from app.core.exceptions import NovellireError
 from app.projects.layout import MARKER_FILE_NAME, PROJECT_DIR_NAME
@@ -35,6 +37,8 @@ examples:
   novellire --no-browser        start without opening a browser
   novellire stop                stop the Novellire running on this computer
   novellire status              list running instances and this folder's state
+  novellire uninstall          run the uninstaller (removes the app, not your novels)
+  novellire update             update to the latest release
 """
 
 
@@ -57,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         default=None,
-        help="optional command: stop | status (default: start Novellire in this folder)",
+        help="optional command: stop | status | uninstall | update (default: start)",
     )
     parser.add_argument(
         "--project",
@@ -260,9 +264,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _stop(args)
     if command == "status":
         return _status(args)
+    if command == "uninstall":
+        return run_uninstall()
+    if command == "update":
+        return run_update()
 
     echo_error(f"Unknown command: {args.command}")
-    hint("Available commands: stop, status (or run without a command to start).")
+    hint("Available commands: stop, status, uninstall, update (or run without a command to start).")
     parser.print_usage(sys.stderr)
     return 2
 

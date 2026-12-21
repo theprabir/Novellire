@@ -10,7 +10,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -44,11 +44,11 @@ _running: dict[str, asyncio.Event] = {}
 
 
 
-def _conversation(summary: dict) -> ConversationSummary:
+def _conversation(summary: dict[str, Any]) -> ConversationSummary:
     return ConversationSummary(**summary)
 
 
-def _message(message: dict) -> ChatMessageSummary:
+def _message(message: dict[str, Any]) -> ChatMessageSummary:
     return ChatMessageSummary(**message)
 
 
@@ -142,7 +142,7 @@ def _json_default(value: object) -> str:
     return str(value)
 
 
-def _server_event(event: dict) -> str:
+def _server_event(event: dict[str, Any]) -> str:
     data = json.dumps(event["data"], default=_json_default)
     return f"event: {event['event']}\ndata: {data}\n\n"
 

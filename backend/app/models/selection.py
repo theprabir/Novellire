@@ -77,9 +77,9 @@ def _pick_profile(
 
     legacy_provider = registry.assignments.get(role_id)
     if legacy_provider:
-        profile = registry.find(legacy_provider)
-        if profile is not None:
-            resolved = registry._profile_for_model(profile)
+        legacy_profile = registry.find(legacy_provider)
+        if legacy_profile is not None:
+            resolved = registry._profile_for_model(legacy_profile)
             if resolved is not None:
                 return resolved, None
             return (

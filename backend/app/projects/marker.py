@@ -91,7 +91,7 @@ class ProjectSettingsDocument(BaseModel):
     max_chapter_count: int | None = Field(default=None, ge=1, le=10_000)
 
     @model_validator(mode="after")
-    def _validate_limits(self) -> "ProjectSettingsDocument":
+    def _validate_limits(self) -> ProjectSettingsDocument:
         if (
             self.min_word_count is not None
             and self.max_word_count is not None

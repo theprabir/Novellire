@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
+import app.core.config as config_module
 import pytest
 from app.core.config import AppSettings, get_settings, reset_settings_cache
 from pydantic import ValidationError
@@ -17,6 +19,31 @@ def test_defaults_are_local_first() -> None:
     assert settings.environment == "development"
     assert settings.log_level == "INFO"
     assert "localhost" in " ".join(settings.cors_origins)
+
+
+def test_frozen_build_finds_the_bundled_frontend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bundle = tmp_path / "bundle"
+    frontend = bundle / "frontend"
+    frontend.mkdir(parents=True)
+    (frontend / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    monkeypatch.setattr(config_module, "FROZEN", True)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+
+    settings = AppSettings()
+    assert settings.environment == "production"
+    assert settings.frontend_dir == frontend
+
+
+def test_development_build_does_not_serve_a_stale_frontend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config_module, "FROZEN", False)
+
+    assert config_module._default_environment() == "development"
+    assert config_module._default_frontend_dir() is None
 
 
 def test_environment_variables_override_settings(

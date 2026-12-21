@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -17,7 +18,7 @@ from sqlmodel import SQLModel
 
 # Per-project engines cache: project_id -> Engine
 _engines: dict[str, Engine] = {}
-_session_factories: dict[str, sessionmaker] = {}
+_session_factories: dict[str, sessionmaker[Session]] = {}
 
 
 def get_database_path(project_root: Path) -> Path:
@@ -31,7 +32,7 @@ def get_database_path(project_root: Path) -> Path:
             import json
             with marker_path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-                db_rel = data.get("database_path", ".novellire/project.db")
+                db_rel = str(data.get("database_path") or ".novellire/project.db")
                 return (project_root / db_rel).resolve()
         except Exception:
             pass
@@ -55,7 +56,7 @@ def create_engine_for_project(project_root: Path, *, echo: bool = False) -> Engi
 
     # Enable WAL mode and foreign keys on connect
     @event.listens_for(engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, connection_record):
+    def set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA foreign_keys=ON")
@@ -76,7 +77,7 @@ def get_engine(project_root: Path) -> Engine:
             import json
             with marker_path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-                project_id = data.get("project_id", "unknown")
+                project_id = str(data.get("project_id") or "unknown")
         except Exception:
             pass
 
@@ -88,7 +89,7 @@ def get_engine(project_root: Path) -> Engine:
     return _engines[project_id]
 
 
-def get_session_factory(project_root: Path) -> sessionmaker:
+def get_session_factory(project_root: Path) -> sessionmaker[Session]:
     """Get the session factory for a project."""
     get_engine(project_root)
     return _session_factories[project_id_from_root(project_root)]
@@ -101,7 +102,7 @@ def project_id_from_root(project_root: Path) -> str:
         try:
             import json
             with marker_path.open("r", encoding="utf-8") as f:
-                return json.load(f).get("project_id", "unknown")
+                return str(json.load(f).get("project_id") or "unknown")
         except Exception:
             pass
     return "unknown"

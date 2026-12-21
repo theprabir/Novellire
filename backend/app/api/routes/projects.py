@@ -8,6 +8,7 @@ never return an absolute user path to the browser within a project response.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Response, status
 
@@ -92,7 +93,7 @@ def _read_project_settings(layout: ProjectLayout) -> ProjectSettingsDocument:
 def _settings_problem(exc: Exception) -> str:
     """The first plain-language problem from a settings validation error."""
 
-    errors = getattr(exc, "errors", lambda: [])()
+    errors: list[dict[str, Any]] = getattr(exc, "errors", lambda: [])()
     for error in errors:
         message = str(error.get("msg") or "")
         if message.startswith("Value error, "):

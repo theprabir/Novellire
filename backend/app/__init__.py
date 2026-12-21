@@ -11,7 +11,7 @@ from __future__ import annotations
 #:
 #: The version must match ``backend/pyproject.toml``, ``frontend/package.json`` and the newest entry
 #: in ``CHANGELOG.md``.
-__version__ = "0.12.2"
+__version__ = "1.0.0"
 
 def get_version() -> str:
     """Return the Novellire version.

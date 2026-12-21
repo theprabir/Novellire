@@ -302,11 +302,10 @@ These rules are non-negotiable and a change that breaks them will be rejected:
 
 ## 16. Versioning and releases
 
-- Versions use `0.<phase>.<patch>`: the middle number is the development phase, the last number is
-  a minor change within that phase. Once the product is production-ready, the leading `0` becomes
-  `1`.
+- Versions use `1.<phase>.<patch>`: the middle number is the development phase, the last number is
+  a minor change within that phase.
 - Every version carries a short, descriptive title in `CHANGELOG.md` (for example
-  `0.1.0 — Phase 1: A running local foundation`).
+  `1.1.0 — Phase 1: A running local foundation`).
 - Contributors do not publish releases. Maintainers tag and publish; the changelog entry describes
   what the version contains.
 

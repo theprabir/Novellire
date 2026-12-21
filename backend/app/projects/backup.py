@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import status
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
@@ -339,7 +339,7 @@ def list_backups(project_root: Path) -> list[dict[str, Any]]:
     ProjectLayout(root=root).require_marker()
     with session_scope(root) as session:
         records = session.scalars(
-            select(BackupRecord).order_by(BackupRecord.created_at.desc())
+            select(BackupRecord).order_by(col(BackupRecord.created_at).desc())
         ).all()
         return [
             {

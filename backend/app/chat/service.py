@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile, status
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.exceptions import NovellireError
 from app.core.logging import get_logger
@@ -154,7 +154,7 @@ def list_conversations(root: Path, *, include_archived: bool = False) -> list[di
         query = select(Conversation).where(Conversation.project_id == project_id)
         if not include_archived:
             query = query.where(Conversation.is_archived == False)  # noqa: E712
-        rows = session.scalars(query.order_by(Conversation.updated_at.desc())).all()
+        rows = session.scalars(query.order_by(col(Conversation.updated_at).desc())).all()
         return [_conversation_dict(row) for row in rows]
 
 
@@ -222,7 +222,7 @@ def list_messages(root: Path, conversation_id: str, *, limit: int = 200) -> list
         rows = session.scalars(
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at)
+            .order_by(col(Message.created_at))
         ).all()
         attachments = session.scalars(
             select(Attachment).where(Attachment.conversation_id == conversation_id)
@@ -281,7 +281,7 @@ def _ordered_messages(session: Any, conversation_id: str) -> list[Message]:
         session.scalars(
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at)
+            .order_by(col(Message.created_at))
         ).all()
     )
 
@@ -442,7 +442,7 @@ def _story_bible_context(session: Any, project_id: str) -> dict[str, Any] | None
             StoryBibleRecord.project_id == project_id,
             StoryBibleRecord.status == "approved",
         )
-        .order_by(StoryBibleRecord.created_at.desc())
+        .order_by(col(StoryBibleRecord.created_at).desc())
     ).first()
     if bible is None:
         return None
@@ -467,7 +467,7 @@ def _latest_approved_chapter(session: Any, project_id: str) -> Chapter | None:
     chapters = session.scalars(
         select(Chapter)
         .where(Chapter.project_id == project_id, Chapter.is_approved == True)  # noqa: E712
-        .order_by(Chapter.chapter_number.desc())
+        .order_by(col(Chapter.chapter_number).desc())
     ).all()
     return chapters[0] if chapters else None
 
@@ -522,7 +522,7 @@ def _writing_context(root: Path) -> str:
                     ChapterSummary.project_id == project_id,
                     ChapterSummary.chapter_number == latest.chapter_number,
                 )
-                .order_by(ChapterSummary.updated_at.desc())
+                .order_by(col(ChapterSummary.updated_at).desc())
             ).first()
             if summary is not None:
                 summary_text = _preview(summary.summary, 900)
@@ -573,7 +573,7 @@ def build_prompt(
         rows = session.scalars(
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at)
+            .order_by(col(Message.created_at))
         ).all()
         attachments = session.scalars(
             select(Attachment).where(Attachment.conversation_id == conversation_id)
